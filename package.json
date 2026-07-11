@@ -1,0 +1,11 @@
+{
+  "name": "codexa-monorepo",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "pnpm --filter @codexa/desktop dev"
+  }
+}
