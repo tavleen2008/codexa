@@ -14,7 +14,7 @@ const App = () => {
           <Route index element={<Navigate to="/library" replace />} />
           <Route path="library" element={<LibraryPage />} />
           <Route path="session/new" element={<StartSessionPage />} />
-          <Route path="workspace" element={<WorkspacePage />} />
+          <Route path="workspace/:sessionId" element={<WorkspacePage />} />
           <Route path="preferences" element={<PreferencesPage />} />
           
           {/* Placeholders for other sidebar links */}

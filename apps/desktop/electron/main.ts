@@ -1,6 +1,16 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runMigrations } from '../src/database/migrate.js';
+import {
+  createProblem,
+  getProblems,
+  getProblemById,
+  updateProblem,
+  deleteProblem
+} from '../src/services/problem.service.js';
+import { createSession } from '../src/services/session.service.js';
+import { getWorkspace } from '../src/services/workspace.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,6 +22,7 @@ function createWindow() {
     width: 1440,
     height: 900,
     backgroundColor: '#000000',
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -24,9 +35,32 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   }
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+  });
+
+  mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    const levels = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
+    console.log(`[renderer][${levels[level] || 'LOG'}] ${message} (${sourceId}:${line})`);
+  });
 }
 
 app.whenReady().then(() => {
+  // Register IPC Handlers
+  ipcMain.handle('problem:create', (_, input) => createProblem(input));
+  ipcMain.handle('problem:getAll', () => getProblems());
+  ipcMain.handle('problem:getById', (_, id) => getProblemById(id));
+  ipcMain.handle('problem:update', (_, id, input) => updateProblem(id, input));
+  ipcMain.handle('problem:delete', (_, id) => deleteProblem(id));
+
+  ipcMain.handle('session:create', (_, problemId, language) => createSession(problemId, language));
+  ipcMain.handle('workspace:open', (_, sessionId) => getWorkspace(sessionId));
+
+  // Apply any pending database migrations before opening the window.
+  // This is synchronous and fast on subsequent launches (journal skips applied migrations).
+  runMigrations();
+
   createWindow();
 
   app.on('activate', () => {

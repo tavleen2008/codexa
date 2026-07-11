@@ -1,5 +1,18 @@
-import { contextBridge } from 'electron';
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('codexa', {
-  version: '0.1.0'
+  version: '0.1.0',
+  problem: {
+    create: (input: any) => ipcRenderer.invoke('problem:create', input),
+    getAll: () => ipcRenderer.invoke('problem:getAll'),
+    getById: (id: number) => ipcRenderer.invoke('problem:getById', id),
+    update: (id: number, input: any) => ipcRenderer.invoke('problem:update', id, input),
+    delete: (id: number) => ipcRenderer.invoke('problem:delete', id)
+  },
+  session: {
+    create: (problemId: number, language: string) => ipcRenderer.invoke('session:create', problemId, language)
+  },
+  workspace: {
+    open: (sessionId: number) => ipcRenderer.invoke('workspace:open', sessionId)
+  }
 });

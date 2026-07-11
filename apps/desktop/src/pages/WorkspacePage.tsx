@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
@@ -9,7 +9,29 @@ import { cn } from '../lib/utils';
 
 export function WorkspacePage() {
   const navigate = useNavigate();
+  const { sessionId } = useParams<{ sessionId: string }>();
   const [statementCollapsed, setStatementCollapsed] = useState(false);
+  const [data, setData] = useState<WorkspaceData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    
+    window.codexa.workspace.open(Number(sessionId)).then((workspaceData) => {
+      setData(workspaceData || null);
+      setLoading(false);
+    });
+  }, [sessionId]);
+
+  if (loading) {
+    return <div className="flex h-full items-center justify-center text-muted bg-background">Loading workspace...</div>;
+  }
+
+  if (!data) {
+    return <div className="flex h-full items-center justify-center text-muted bg-background">Problem not found.</div>;
+  }
+
+  const { problem, session } = data;
 
   return (
     <div className="flex flex-col h-full w-full bg-background overflow-hidden">
@@ -20,12 +42,12 @@ export function WorkspacePage() {
             <ArrowLeft className="w-4 h-4" />
           </Button>
           <div className="flex items-center gap-3">
-            <h1 className="font-semibold text-primary text-base">Two Sum</h1>
+            <h1 className="font-semibold text-primary text-base">{problem.title}</h1>
             <Star className="w-4 h-4 text-muted cursor-pointer hover:text-primary" />
-            <Badge variant="success" className="bg-success/20 text-success rounded-full px-3 py-0.5 font-medium">Easy</Badge>
-            <span className="text-xs text-muted flex items-center gap-1.5 hover:text-primary cursor-pointer transition-colors">
+            <Badge variant="success" className="bg-success/20 text-success rounded-full px-3 py-0.5 font-medium capitalize">{problem.difficulty}</Badge>
+            <span className="text-xs text-muted flex items-center gap-1.5 hover:text-primary cursor-pointer transition-colors capitalize">
               <ExternalLink className="w-3.5 h-3.5" />
-              LeetCode
+              {problem.source}
             </span>
           </div>
         </div>
@@ -85,30 +107,8 @@ export function WorkspacePage() {
           </div>
           
           {!statementCollapsed && (
-            <div className="flex-1 p-5 overflow-y-auto prose prose-sm prose-invert max-w-none text-secondary">
-              <p>Given an array of integers <code className="bg-surface-elevated px-1.5 py-0.5 rounded text-primary">nums</code> and an integer <code className="bg-surface-elevated px-1.5 py-0.5 rounded text-primary">target</code>, return indices of the two numbers such that they add up to <code className="bg-surface-elevated px-1.5 py-0.5 rounded text-primary">target</code>.</p>
-              <p>You may assume that each input would have <strong>exactly one solution</strong>, and you may not use the same element twice.</p>
-              
-              <h4 className="text-primary mt-6 mb-3 font-medium text-sm">Example 1:</h4>
-              <pre className="bg-surface-elevated/50 border border-border/50 p-4 rounded-md text-secondary font-mono text-xs mb-6">
-                <span className="text-primary font-medium">Input:</span> nums = [2,7,11,15], target = 9<br/>
-                <span className="text-primary font-medium">Output:</span> [0,1]<br/>
-                <span className="text-primary font-medium">Explanation:</span> Because nums[0] + nums[1] == 9, we return [0, 1].
-              </pre>
-              
-              <h4 className="text-primary mt-6 mb-3 font-medium text-sm">Example 2:</h4>
-              <pre className="bg-surface-elevated/50 border border-border/50 p-4 rounded-md text-secondary font-mono text-xs mb-6">
-                <span className="text-primary font-medium">Input:</span> nums = [3,2,4], target = 6<br/>
-                <span className="text-primary font-medium">Output:</span> [1,2]<br/>
-              </pre>
-              
-              <div className="mt-8 flex items-center gap-3">
-                <span className="text-xs text-muted">Constraints:</span>
-                <div className="flex flex-wrap gap-2">
-                  <span className="bg-surface-elevated px-2 py-1 rounded border border-border/50 text-[10px] font-mono">2 &lt;= nums.length &lt;= 10^4</span>
-                  <span className="bg-surface-elevated px-2 py-1 rounded border border-border/50 text-[10px] font-mono">-10^9 &lt;= nums[i] &lt;= 10^9</span>
-                </div>
-              </div>
+            <div className="flex-1 p-5 overflow-y-auto prose prose-sm prose-invert max-w-none text-secondary whitespace-pre-wrap">
+              {problem.statement}
             </div>
           )}
         </div>
@@ -120,8 +120,8 @@ export function WorkspacePage() {
           <div className="flex flex-col h-[60%] bg-surface border border-border rounded-lg overflow-hidden shadow-sm">
             {/* Editor Tabs/Header */}
             <div className="flex items-center h-10 border-b border-border bg-surface/50 px-2 gap-1 overflow-x-auto">
-              <div className="flex items-center gap-1.5 px-3 py-1 text-xs bg-surface-elevated border border-border rounded-md text-primary cursor-pointer hover:bg-border/50 transition-colors mr-2">
-                Java <ChevronDown className="w-3.5 h-3.5 text-muted" />
+              <div className="flex items-center gap-1.5 px-3 py-1 text-xs bg-surface-elevated border border-border rounded-md text-primary cursor-pointer hover:bg-border/50 transition-colors mr-2 capitalize">
+                {session.language} <ChevronDown className="w-3.5 h-3.5 text-muted" />
               </div>
               <div className="flex items-center gap-2 px-4 py-1.5 text-xs text-primary border-r border-border/50 bg-background/50 rounded-t-md">
                 Solution.java <X className="w-3.5 h-3.5 text-muted hover:text-primary cursor-pointer" />
