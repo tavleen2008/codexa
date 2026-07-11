@@ -1,27 +1,29 @@
+import React from 'react';
+import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { MainLayout } from './layouts/MainLayout';
+import { LibraryPage } from './pages/LibraryPage';
+import { StartSessionPage } from './pages/StartSessionPage';
+import { WorkspacePage } from './pages/WorkspacePage';
+import { PreferencesPage } from './pages/PreferencesPage';
+
 const App = () => {
   return (
-    <main
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#000000',
-        color: '#ffffff',
-        fontFamily: 'Inter, system-ui, sans-serif',
-        padding: '2rem'
-      }}
-    >
-      <section style={{ textAlign: 'center' }}>
-        <h1 style={{ fontSize: '2.5rem', margin: 0 }}>Codexa</h1>
-        <p style={{ marginTop: '0.75rem', fontSize: '1.125rem', color: '#d4d4d4' }}>
-          Offline Coding Workspace
-        </p>
-        <p style={{ marginTop: '0.5rem', fontSize: '0.95rem', color: '#a3a3a3' }}>
-          Version 0.1.0
-        </p>
-      </section>
-    </main>
+    <HashRouter>
+      <Routes>
+        <Route path="/" element={<MainLayout />}>
+          <Route index element={<Navigate to="/library" replace />} />
+          <Route path="library" element={<LibraryPage />} />
+          <Route path="session/new" element={<StartSessionPage />} />
+          <Route path="workspace" element={<WorkspacePage />} />
+          <Route path="preferences" element={<PreferencesPage />} />
+          
+          {/* Placeholders for other sidebar links */}
+          <Route path="favorites" element={<LibraryPage />} />
+          <Route path="recent" element={<LibraryPage />} />
+          <Route path="notes" element={<LibraryPage />} />
+        </Route>
+      </Routes>
+    </HashRouter>
   );
 };
 
