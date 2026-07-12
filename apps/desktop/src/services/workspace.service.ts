@@ -1,13 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../database/db.js';
-import { sessions, problems, solutions, notes } from '../database/schema.js';
-import type { Session, Problem, Solution, Note } from '../database/schema.js';
+import { sessions, problems, solutions, notes, testCases } from '../database/schema.js';
+import type { Session, Problem, Solution, Note, TestCase } from '../database/schema.js';
 
 export interface WorkspaceData {
   session: Session;
   problem: Problem;
   solution: Solution | null;
   notes: Note | null;
+  testCases: TestCase[];
 }
 
 export function getWorkspace(sessionId: number): WorkspaceData | undefined {
@@ -39,10 +40,17 @@ export function getWorkspace(sessionId: number): WorkspaceData | undefined {
     .where(eq(notes.sessionId, sessionId))
     .get() ?? null;
 
+  const testCasesData = db
+    .select()
+    .from(testCases)
+    .where(eq(testCases.problemId, session.problemId))
+    .all();
+
   return {
     session,
     problem,
     solution,
     notes: note,
+    testCases: testCasesData,
   };
 }

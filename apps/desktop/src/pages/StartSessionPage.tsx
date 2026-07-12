@@ -5,7 +5,7 @@ import { Input } from '../components/ui/Input';
 import { Textarea } from '../components/ui/Textarea';
 import { PageHeader } from '../components/common/PageHeader';
 import { ArrowLeft, Lightbulb } from 'lucide-react';
-import { parseProblem } from '../parser/problemParser';
+import { parseProblem } from '../parser/index';
 
 export function StartSessionPage() {
   const navigate = useNavigate();
@@ -32,13 +32,35 @@ export function StartSessionPage() {
     const parsed = parseProblem(statement);
 
     try {
-      return await window.codexa.problem.create({
+      // The schema allows only 'easy' | 'medium' | 'hard'.
+      // 'unknown' (parser fallback) maps to 'medium' as a safe default.
+      const difficulty = (parsed.difficulty === 'unknown' ? 'medium' : parsed.difficulty) as 'easy' | 'medium' | 'hard';
+
+      const problem = await window.codexa.problem.create({
         title:      parsed.title,
         statement:  parsed.statement,
-        difficulty: parsed.difficulty,
+        difficulty,
         source:     parsed.source,
         sourceUrl:  url.trim() || null,
       });
+
+      // Auto-create one TestCase row for every parsed example.
+      // isExample=true marks them as platform-provided (not user-created).
+      for (const example of parsed.examples) {
+        try {
+          await window.codexa.testCase.create({
+            problemId:      problem.id,
+            input:          example.input,
+            expectedOutput: example.expectedOutput,
+            isExample:      true,
+          });
+        } catch (tcErr) {
+          // Non-fatal: log and continue. User can still add test cases manually.
+          console.warn('Failed to create example test case:', tcErr);
+        }
+      }
+
+      return problem;
     } catch (error) {
       console.error(error);
       showToast('Failed to save problem.', 'error');

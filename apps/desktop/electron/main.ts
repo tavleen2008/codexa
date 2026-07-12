@@ -12,10 +12,38 @@ import {
 import { createSession } from '../src/services/session.service.js';
 import { getWorkspace } from '../src/services/workspace.service.js';
 import { getSolution, saveSolution } from '../src/services/solution.service.js';
+import { runJava } from '../src/services/judge.service.js';
+import {
+  createTestCase,
+  deleteTestCase,
+  getTestCases,
+  updateTestCase
+} from '../src/services/testCase.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const isDev = !app.isPackaged;
+
+async function loadDevServerUrl(mainWindow: BrowserWindow): Promise<void> {
+  const candidatePorts = [5173, 5174, 5175, 5176, 5177, 5178];
+
+  for (const port of candidatePorts) {
+    try {
+      const testUrl = `http://127.0.0.1:${port}`;
+      const response = await fetch(testUrl, { method: 'GET' });
+      if (response.ok) {
+        await mainWindow.loadURL(testUrl);
+        return;
+      }
+    } catch {
+      // Keep trying the next candidate port.
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  await mainWindow.loadURL('http://127.0.0.1:5173');
+}
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
@@ -32,7 +60,7 @@ function createWindow() {
   });
 
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
+    void loadDevServerUrl(mainWindow);
   } else {
     mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   }
@@ -60,6 +88,11 @@ app.whenReady().then(() => {
 
   ipcMain.handle('solution:get',  (_, sessionId)       => getSolution(sessionId));
   ipcMain.handle('solution:save', (_, sessionId, code) => saveSolution(sessionId, code));
+  ipcMain.handle('judge:run', (_, sessionId, testCaseId) => runJava(sessionId, testCaseId));
+  ipcMain.handle('testCase:create', (_, input) => createTestCase(input));
+  ipcMain.handle('testCase:getAll', (_, problemId) => getTestCases(problemId));
+  ipcMain.handle('testCase:update', (_, id, input) => updateTestCase(id, input));
+  ipcMain.handle('testCase:delete', (_, id) => deleteTestCase(id));
 
   // Apply any pending database migrations before opening the window.
   // This is synchronous and fast on subsequent launches (journal skips applied migrations).

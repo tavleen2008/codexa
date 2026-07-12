@@ -8,6 +8,13 @@
       "when": 1783792669308,
       "tag": "0000_strong_starfox",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1783855874302,
+      "tag": "0001_same_johnny_blaze",
+      "breakpoints": true
     }
   ]
 }

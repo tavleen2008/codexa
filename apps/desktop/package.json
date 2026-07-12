@@ -5,7 +5,7 @@
   "main": "dist/electron/main.js",
   "type": "module",
   "scripts": {
-    "dev": "pnpm build:main && concurrently -k \"pnpm vite\" \"electron .\"",
+    "dev": "pnpm build:main && concurrently -k \"pnpm vite --host 127.0.0.1\" \"wait-on http-get://127.0.0.1:5173/ && electron .\"",
     "build": "pnpm build:renderer && pnpm build:main",
     "build:renderer": "vite build",
     "build:main": "tsc -p tsconfig.main.json && cpx \"src/database/migrations/**\" dist/src/database/migrations",
@@ -41,6 +41,7 @@
     "postcss": "^8.5.16",
     "tailwindcss": "^4.3.2",
     "typescript": "^5.6.3",
-    "vite": "^5.4.10"
+    "vite": "^5.4.10",
+    "wait-on": "^9.0.10"
   }
 }

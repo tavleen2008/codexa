@@ -124,6 +124,36 @@ export const notes = sqliteTable('notes', {
 });
 
 // ---------------------------------------------------------------------------
+// test_cases
+// ---------------------------------------------------------------------------
+// Stores sample and custom test cases for a problem.
+// Each problem may have many test cases, and the judge can use them later.
+// ---------------------------------------------------------------------------
+export const testCases = sqliteTable('test_cases', {
+  /** Auto-incrementing primary key. */
+  id: integer('id').primaryKey({ autoIncrement: true }),
+
+  /** Foreign key → problems.id. */
+  problemId: integer('problem_id')
+    .notNull()
+    .references(() => problems.id, { onDelete: 'cascade' }),
+
+  /** Input payload for the test case. */
+  input: text('input').notNull().default(''),
+
+  /** Expected output for the test case. */
+  expectedOutput: text('expected_output').notNull().default(''),
+
+  /** Whether this test case is an example provided by the problem author. */
+  isExample: integer('is_example', { mode: 'boolean' }).notNull().default(false),
+
+  /** Unix timestamp when the test case was created. */
+  createdAt: integer('created_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// ---------------------------------------------------------------------------
 // Inferred TypeScript types
 // ---------------------------------------------------------------------------
 // These types are derived directly from the schema so they stay in sync
@@ -140,3 +170,6 @@ export type NewSolution = typeof solutions.$inferInsert;
 
 export type Note = typeof notes.$inferSelect;
 export type NewNote = typeof notes.$inferInsert;
+
+export type TestCase = typeof testCases.$inferSelect;
+export type NewTestCase = typeof testCases.$inferInsert;

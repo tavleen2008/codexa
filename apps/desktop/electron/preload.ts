@@ -18,5 +18,14 @@ contextBridge.exposeInMainWorld('codexa', {
   solution: {
     get:  (sessionId: number)               => ipcRenderer.invoke('solution:get',  sessionId),
     save: (sessionId: number, code: string) => ipcRenderer.invoke('solution:save', sessionId, code),
+  },
+  judge: {
+    run: (sessionId: number, testCaseId?: number) => ipcRenderer.invoke('judge:run', sessionId, testCaseId)
+  },
+  testCase: {
+    create: (input: any) => ipcRenderer.invoke('testCase:create', input),
+    getAll: (problemId: number) => ipcRenderer.invoke('testCase:getAll', problemId),
+    update: (id: number, input: any) => ipcRenderer.invoke('testCase:update', id, input),
+    delete: (id: number) => ipcRenderer.invoke('testCase:delete', id)
   }
 });

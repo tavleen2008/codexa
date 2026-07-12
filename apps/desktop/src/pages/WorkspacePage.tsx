@@ -1,11 +1,52 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus, CheckCircle2, Circle, Loader2 } from 'lucide-react';
+import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus, CheckCircle2, Circle, Loader2, Trash } from 'lucide-react';
+import MonacoEditor from '@monaco-editor/react';
+import type { TestCase } from '../database/schema.js';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/Tabs';
 import { EditorPanel } from '../components/workspace/EditorPanel';
 import { cn } from '../lib/utils';
+
+
+function TestCaseEditor({ value, onSave }: { value: string, onSave: (val: string) => void }) {
+  const [localValue, setLocalValue] = React.useState(value);
+  const editorRef = React.useRef<any>(null);
+
+  React.useEffect(() => {
+    setLocalValue(value);
+  }, [value]);
+
+  const handleMount = (editor: any) => {
+    editorRef.current = editor;
+    editor.onDidBlurEditorWidget(() => {
+      onSave(editor.getValue());
+    });
+  };
+
+
+  return (
+    <div className="border border-border/50 rounded-md overflow-hidden bg-background">
+      <MonacoEditor
+        height="120px"
+        language="text"
+        theme="vs-dark"
+        value={localValue}
+        onChange={(v) => setLocalValue(v || '')}
+        onMount={handleMount}
+        options={{
+          minimap: { enabled: false },
+          lineNumbers: 'off',
+          scrollBeyondLastLine: false,
+          wordWrap: 'on',
+          padding: { top: 8, bottom: 8 },
+          fontSize: 12
+        }}
+      />
+    </div>
+  );
+}
 
 export function WorkspacePage() {
   const navigate = useNavigate();
@@ -13,6 +54,13 @@ export function WorkspacePage() {
   const [statementCollapsed, setStatementCollapsed] = useState(false);
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [testCases, setTestCases] = useState<TestCase[]>([]);
+  const [selectedTestCaseId, setSelectedTestCaseId] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState('testcases');
+  const [judgeResult, setJudgeResult] = useState<any>(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [problemPaneWidth, setProblemPaneWidth] = useState(360);
+  const [rightPaneWidth, setRightPaneWidth] = useState(420);
   // Managed here so Sprint 5 autosave can read it without structural changes.
   const [code, setCode] = useState('');
 
@@ -23,6 +71,7 @@ export function WorkspacePage() {
 
   const isSaving = useRef(false);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resizeState = useRef<{ type: 'problem' | 'tests'; startX: number; startProblemWidth: number; startRightWidth: number } | null>(null);
 
   useEffect(() => {
     if (!sessionId) return;
@@ -31,6 +80,13 @@ export function WorkspacePage() {
       setData(workspaceData || null);
       // Pre-populate editor with any previously saved code.
       setCode(workspaceData?.solution?.code ?? '');
+      
+      const tcs = workspaceData?.testCases || [];
+      setTestCases(tcs);
+      if (tcs.length > 0) {
+        setSelectedTestCaseId(tcs[0].id);
+      }
+      
       setSaveStatus('saved');
       setLoading(false);
     });
@@ -67,6 +123,63 @@ export function WorkspacePage() {
     autosaveTimer.current = setTimeout(() => save(newCode, false), 3000);
   }, [save]);
 
+  const beginPaneResize = useCallback((type: 'problem' | 'tests', event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    resizeState.current = {
+      type,
+      startX: event.clientX,
+      startProblemWidth: problemPaneWidth,
+      startRightWidth: rightPaneWidth,
+    };
+
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEvent: MouseEvent) => {
+      if (!resizeState.current) return;
+      const delta = moveEvent.clientX - resizeState.current.startX;
+
+      if (resizeState.current.type === 'problem') {
+        const nextWidth = Math.min(Math.max(resizeState.current.startProblemWidth + delta, 280), 700);
+        setProblemPaneWidth(nextWidth);
+      } else {
+        const nextWidth = Math.min(Math.max(resizeState.current.startRightWidth - delta, 320), 700);
+        setRightPaneWidth(nextWidth);
+      }
+    };
+
+    const onUp = () => {
+      resizeState.current = null;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [problemPaneWidth, rightPaneWidth]);
+
+  const handleRun = useCallback(async () => {
+    if (!sessionId) return;
+    setIsRunning(true);
+    setActiveTab('output');
+    setJudgeResult(null);
+    try {
+      await save(code, false);
+      const result = await window.codexa.judge.run(Number(sessionId), selectedTestCaseId ?? undefined);
+      setJudgeResult(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'An unexpected internal error occurred.';
+      setJudgeResult({
+        success: false, compileError: false, runtimeError: false, timeLimitExceeded: false, output: '', errors: message, executionTime: 0, exitCode: 1
+      });
+      showToast('Execution failed.', 'error');
+    } finally {
+      setIsRunning(false);
+    }
+  }, [sessionId, code, save, selectedTestCaseId, showToast]);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -77,11 +190,14 @@ export function WorkspacePage() {
         } else {
           showToast('Already saved.', 'success');
         }
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        handleRun();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [code, saveStatus, save, showToast]);
+  }, [code, saveStatus, save, showToast, handleRun]);
 
   useEffect(() => {
     const handler = () => {
@@ -108,6 +224,49 @@ export function WorkspacePage() {
   }
 
   const { problem, session } = data;
+
+  const handleAddTestCase = async () => {
+    if (!data?.problem) return;
+    try {
+      const tc = await window.codexa.testCase.create({ problemId: data.problem.id, input: '', expectedOutput: '', isExample: false });
+      setTestCases(prev => [...prev, tc]);
+      setSelectedTestCaseId(tc.id);
+    } catch (e) {
+      showToast('Failed to add test case', 'error');
+    }
+  };
+
+  const handleDeleteTestCase = async (id: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await window.codexa.testCase.delete(id);
+      setTestCases(prev => {
+        const next = prev.filter(tc => tc.id !== id);
+        if (selectedTestCaseId === id) {
+          setSelectedTestCaseId(next.length > 0 ? next[0].id : null);
+        }
+        return next;
+      });
+    } catch (err) {
+      showToast('Failed to delete test case', 'error');
+    }
+  };
+
+  const handleUpdateTestCase = async (id: number, field: 'input' | 'expectedOutput', value: string) => {
+    try {
+      setTestCases(prev => prev.map(tc => tc.id === id ? { ...tc, [field]: value } : tc));
+      await window.codexa.testCase.update(id, { [field]: value });
+    } catch (e) {
+      showToast('Failed to save test case', 'error');
+    }
+  };
+  
+
+  const selectedTestCase = testCases.find(tc => tc.id === selectedTestCaseId);
+  const selectedInput = selectedTestCase?.input ?? '';
+  const selectedExpectedOutput = selectedTestCase?.expectedOutput ?? '';
+
+
 
   return (
     <div className="flex flex-col h-full w-full bg-background overflow-hidden relative">
@@ -159,10 +318,20 @@ export function WorkspacePage() {
           </div>
           <div className="w-px h-6 bg-border mx-1" />
 
-          <Button variant="outline" size="sm" className="h-9 px-4 gap-2 border-border/80 bg-surface hover:bg-surface-elevated">
-            <Play className="w-4 h-4 text-primary" />
+          <Button 
+            variant="outline" 
+            size="sm" 
+            onClick={handleRun}
+            disabled={isRunning}
+            className="h-9 px-4 gap-2 border-border/80 bg-surface hover:bg-surface-elevated"
+          >
+            {isRunning ? (
+              <Loader2 className="w-4 h-4 text-muted animate-spin" />
+            ) : (
+              <Play className="w-4 h-4 text-primary" />
+            )}
             <div className="flex flex-col items-start leading-none gap-0.5">
-              <span className="text-sm font-medium">Run</span>
+              <span className="text-sm font-medium">{isRunning ? 'Running...' : 'Run'}</span>
               <span className="text-[9px] text-muted font-mono">Ctrl + Enter</span>
             </div>
           </Button>
@@ -189,21 +358,19 @@ export function WorkspacePage() {
       </header>
 
       {/* Main Workspace Area */}
-      <div className="flex flex-1 min-h-0 p-2 gap-2 bg-background">
-        
-        {/* Left Column: Problem Statement Panel */}
-        <div className={cn(
-          "flex flex-col bg-surface border border-border rounded-lg overflow-hidden shrink-0 transition-all duration-300 ease-in-out",
-          statementCollapsed ? "w-12" : "w-[42%]"
-        )}>
-          <div 
+      <div className="flex flex-1 min-h-0 p-2 gap-0 bg-background">
+        <div
+          className="flex flex-col bg-surface border border-border rounded-l-lg overflow-hidden shrink-0 transition-all duration-300 ease-in-out"
+          style={{ width: statementCollapsed ? 48 : problemPaneWidth, minWidth: statementCollapsed ? 48 : 280, maxWidth: 700 }}
+        >
+          <div
             className="flex items-center justify-between px-3 h-11 border-b border-border bg-surface/50 cursor-pointer hover:bg-surface-elevated/50 select-none"
             onClick={() => setStatementCollapsed(!statementCollapsed)}
           >
             {!statementCollapsed && (
               <div className="flex items-center gap-2 text-sm font-medium text-secondary">
                 <ChevronDown className="w-4 h-4" />
-                Problem Statement
+                Problem
               </div>
             )}
             {statementCollapsed && (
@@ -211,7 +378,7 @@ export function WorkspacePage() {
             )}
             {!statementCollapsed && <Pin className="w-3.5 h-3.5 text-muted" />}
           </div>
-          
+
           {!statementCollapsed && (
             <div className="flex-1 p-5 overflow-y-auto prose prose-sm prose-invert max-w-none text-secondary whitespace-pre-wrap">
               {problem.statement}
@@ -219,172 +386,255 @@ export function WorkspacePage() {
           )}
         </div>
 
-        {/* Right Column: Editor & Tabs */}
-        <div className="flex-1 flex flex-col min-w-0 gap-2">
-          
-          {/* Top Half: Editor Panel */}
-          <div className="flex flex-col h-[60%] bg-surface border border-border rounded-lg overflow-hidden shadow-sm">
-            {/* Editor Tabs/Header */}
-            <div className="flex items-center h-10 border-b border-border bg-surface/50 px-2 gap-1 overflow-x-auto">
-              <div className="flex items-center gap-1.5 px-3 py-1 text-xs bg-surface-elevated border border-border rounded-md text-primary cursor-pointer hover:bg-border/50 transition-colors mr-2 capitalize">
-                {session.language} <ChevronDown className="w-3.5 h-3.5 text-muted" />
-              </div>
-              <div className="flex items-center gap-2 px-4 py-1.5 text-xs text-primary border-r border-border/50 bg-background/50 rounded-t-md">
-                Solution.java <X className="w-3.5 h-3.5 text-muted hover:text-primary cursor-pointer" />
-              </div>
-              <div className="flex items-center justify-center w-8 h-8 rounded hover:bg-surface-elevated cursor-pointer">
-                <Plus className="w-4 h-4 text-muted" />
+        <div
+          className="w-2 shrink-0 cursor-col-resize bg-transparent hover:bg-border/70"
+          onMouseDown={(event) => beginPaneResize('problem', event)}
+        />
+
+        <div className="flex flex-col flex-1 min-w-0 bg-surface border-y border-border overflow-hidden shadow-sm">
+          <div className="flex items-center h-10 border-b border-border bg-surface/50 px-2 gap-1 overflow-x-auto">
+            <div className="flex items-center gap-1.5 px-3 py-1 text-xs bg-surface-elevated border border-border rounded-md text-primary cursor-pointer hover:bg-border/50 transition-colors mr-2 capitalize">
+              {session.language} <ChevronDown className="w-3.5 h-3.5 text-muted" />
+            </div>
+            <div className="flex items-center gap-2 px-4 py-1.5 text-xs text-primary border-r border-border/50 bg-background/50 rounded-t-md">
+              Solution.java <X className="w-3.5 h-3.5 text-muted hover:text-primary cursor-pointer" />
+            </div>
+            <div className="flex items-center justify-center w-8 h-8 rounded hover:bg-surface-elevated cursor-pointer">
+              <Plus className="w-4 h-4 text-muted" />
+            </div>
+          </div>
+          <EditorPanel
+            code={code}
+            language={session.language}
+            onChange={handleCodeChange}
+          />
+        </div>
+
+        <div
+          className="w-2 shrink-0 cursor-col-resize bg-transparent hover:bg-border/70"
+          onMouseDown={(event) => beginPaneResize('tests', event)}
+        />
+
+        <div className="flex flex-col bg-surface border border-border rounded-r-lg overflow-hidden shrink-0" style={{ width: rightPaneWidth, minWidth: 320, maxWidth: 700 }}>
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col h-full">
+            <div className="flex items-center justify-between border-b border-border bg-surface/50 pr-4">
+              <TabsList className="bg-transparent h-10 p-0 rounded-none">
+                <TabsTrigger value="testcases" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
+                  <span className="flex items-center gap-2">
+                    <span className="text-accent/70 font-mono text-[10px]">T</span> Test Cases
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="output" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
+                  <span className="flex items-center gap-2">
+                    <span className="text-muted font-mono text-[10px]">O</span> Output
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="ai-review" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5 text-accent/70" /> AI Review
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="notes" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
+                  <span className="flex items-center gap-2">
+                    <span className="text-muted font-mono text-[10px]">N</span> Notes
+                  </span>
+                </TabsTrigger>
+              </TabsList>
+
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="sm" className="h-7 text-xs text-secondary hover:text-primary bg-surface-elevated border border-border/50" onClick={handleAddTestCase}>
+                  <Plus className="w-3.5 h-3.5 mr-1.5" />
+                  Add Custom Test Case
+                </Button>
               </div>
             </div>
-            <EditorPanel
-              code={code}
-              language={session.language}
-              onChange={handleCodeChange}
-            />
-          </div>
 
-          {/* Bottom Half: Tabs */}
-          <div className="flex flex-col flex-1 bg-surface border border-border rounded-lg overflow-hidden shadow-sm">
-            <Tabs defaultValue="testcases" className="flex flex-col h-full">
-              <div className="flex items-center justify-between border-b border-border bg-surface/50 pr-4">
-                <TabsList className="bg-transparent h-10 p-0 rounded-none">
-                  <TabsTrigger value="testcases" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
-                    <span className="flex items-center gap-2">
-                      <span className="text-accent/70 font-mono text-[10px]">T</span> Test Cases
-                    </span>
-                  </TabsTrigger>
-                  <TabsTrigger value="output" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
-                    <span className="flex items-center gap-2">
-                      <span className="text-muted font-mono text-[10px]">O</span> Output
-                    </span>
-                  </TabsTrigger>
-                  <TabsTrigger value="ai-review" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
-                    <span className="flex items-center gap-2">
-                      <Sparkles className="w-3.5 h-3.5 text-accent/70" /> AI Review
-                    </span>
-                  </TabsTrigger>
-                  <TabsTrigger value="notes" className="text-xs h-10 px-6 data-[state=active]:bg-background data-[state=active]:border-t-2 data-[state=active]:border-accent rounded-none shadow-none text-secondary data-[state=active]:text-primary border-t-2 border-transparent">
-                    <span className="flex items-center gap-2">
-                      <span className="text-muted font-mono text-[10px]">N</span> Notes
-                    </span>
-                  </TabsTrigger>
-                </TabsList>
-                
-                <div className="flex items-center gap-2">
-                  <Button variant="ghost" size="sm" className="h-7 text-xs text-secondary hover:text-primary bg-surface-elevated border border-border/50">
-                    <Plus className="w-3.5 h-3.5 mr-1.5" />
-                    Add Custom Test Case
-                  </Button>
+            <div className="flex-1 overflow-hidden bg-background">
+              <TabsContent value="testcases" className="h-full m-0 overflow-hidden flex">
+                <div className="w-48 flex flex-col border-r border-border p-2 gap-1 bg-surface/30 overflow-y-auto">
+                  {(() => {
+                    let exampleIndex = 0;
+                    let customIndex = 0;
+                    return testCases.map((tc) => {
+                      const label = tc.isExample ? `Example ${++exampleIndex}` : `Custom ${++customIndex}`;
+                      return (
+                        <button
+                          key={tc.id}
+                          onClick={() => setSelectedTestCaseId(tc.id)}
+                          className={cn(
+                            'group flex items-center justify-between px-3 py-2 text-xs font-medium rounded-md text-left transition-colors',
+                            selectedTestCaseId === tc.id
+                              ? 'bg-surface-elevated text-primary border border-border/50'
+                              : 'text-secondary hover:bg-surface-elevated/50 hover:text-primary'
+                          )}
+                        >
+                          <div className="flex items-center overflow-hidden">
+                            <div className={cn('shrink-0 w-2 h-2 rounded-full mr-2.5', tc.isExample ? 'bg-success' : 'bg-muted')} />
+                            <span className="truncate">{label}</span>
+                          </div>
+                          {!tc.isExample && (
+                            <Trash
+                              className="shrink-0 w-3.5 h-3.5 text-muted opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity"
+                              onClick={(e) => handleDeleteTestCase(tc.id, e)}
+                            />
+                          )}
+                        </button>
+                      );
+                    });
+                  })()}
+                  {testCases.length === 0 && (
+                    <div className="text-xs text-muted text-center mt-4">No test cases found.</div>
+                  )}
                 </div>
-              </div>
-              
-              <div className="flex-1 overflow-hidden bg-background">
-                <TabsContent value="testcases" className="h-full m-0 overflow-hidden flex">
-                  <div className="w-48 flex flex-col border-r border-border p-2 gap-1 bg-surface/30">
-                    <button className="flex items-center px-3 py-2 text-xs font-medium bg-surface-elevated text-primary rounded-md border border-border/50 text-left">
-                      <div className="w-2 h-2 rounded-full bg-success mr-2.5" />
-                      Testcase 1
-                    </button>
-                    <button className="flex items-center px-3 py-2 text-xs font-medium text-secondary hover:bg-surface-elevated/50 hover:text-primary rounded-md text-left transition-colors">
-                      <div className="w-2 h-2 rounded-full bg-muted mr-2.5" />
-                      Testcase 2
-                    </button>
-                    <button className="flex items-center px-3 py-2 text-xs font-medium text-secondary hover:bg-surface-elevated/50 hover:text-primary rounded-md text-left transition-colors">
-                      <div className="w-2 h-2 rounded-full bg-muted mr-2.5" />
-                      Testcase 3
-                    </button>
+
+                <div className="flex-1 flex flex-col p-5 gap-5 overflow-y-auto">
+                  {selectedTestCase ? (
+                    <>
+                      <div className="flex flex-col gap-2">
+                        <label className="text-xs font-medium text-secondary">Input</label>
+                        <TestCaseEditor
+                          value={selectedTestCase.input}
+                          onSave={(val) => handleUpdateTestCase(selectedTestCase.id, 'input', val)}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <label className="text-xs font-medium text-secondary">Expected Output</label>
+                        <TestCaseEditor
+                          value={selectedTestCase.expectedOutput}
+                          onSave={(val) => handleUpdateTestCase(selectedTestCase.id, 'expectedOutput', val)}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs text-muted">
+                      Select or add a test case to edit.
+                    </div>
+                  )}
+                </div>
+              </TabsContent>
+
+              <TabsContent value="output" className="h-full m-0 p-5 overflow-y-auto">
+                <div className="flex flex-col h-full max-w-3xl gap-6">
+                  <div className="flex justify-between items-center">
+                    <h3 className="text-sm font-medium text-primary">Output</h3>
+                    <span className={cn(
+                      'text-xs font-medium flex items-center gap-1.5',
+                      isRunning ? 'text-muted' : judgeResult?.success ? 'text-success' : 'text-destructive'
+                    )}>
+                      <div className={cn('w-1.5 h-1.5 rounded-full', isRunning ? 'bg-muted' : judgeResult?.success ? 'bg-success' : 'bg-destructive')} />
+                      {isRunning ? 'Running' : judgeResult?.success ? 'Success' : 'Failed'}
+                    </span>
                   </div>
-                  <div className="flex-1 flex flex-col p-5 gap-5 overflow-y-auto">
-                    <div className="flex flex-col gap-2">
-                      <label className="text-xs font-medium text-secondary">Input</label>
+
+                  {isRunning ? (
+                    <div className="rounded-lg border border-border bg-surface p-4 text-sm text-secondary">
+                      <div className="flex items-center gap-2 text-primary">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span className="font-medium">Compiling and running your Java solution...</span>
+                      </div>
+                    </div>
+                  ) : !judgeResult ? (
+                    <div className="rounded-lg border border-border bg-surface p-4 text-sm text-secondary">
+                      Run your Java solution to see compiler output, runtime errors, and program output here.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="rounded-lg border border-border bg-surface p-4">
+                        <div className="text-xs text-muted mb-2">Selected Test Case</div>
+                        <div className="grid gap-3 md:grid-cols-2">
+                          <div>
+                            <div className="text-[11px] uppercase tracking-wide text-muted mb-1">Input</div>
+                            <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-background p-3 text-xs font-mono text-primary">
+                              {selectedInput || '(empty)'}
+                            </pre>
+                          </div>
+                          <div>
+                            <div className="text-[11px] uppercase tracking-wide text-muted mb-1">Expected Output</div>
+                            <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-background p-3 text-xs font-mono text-primary">
+                              {selectedExpectedOutput || '(empty)'}
+                            </pre>
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="flex flex-col gap-3">
-                        <div className="bg-surface border border-border/50 p-3 rounded-md text-xs font-mono text-primary flex flex-col gap-1">
-                          <span className="text-muted">nums =</span>
-                          <span>[2,7,11,15]</span>
-                        </div>
-                        <div className="bg-surface border border-border/50 p-3 rounded-md text-xs font-mono text-primary flex flex-col gap-1">
-                          <span className="text-muted">target =</span>
-                          <span>9</span>
-                        </div>
+                        <label className="text-xs font-medium text-secondary">
+                          {judgeResult.compileError
+                            ? 'Compilation Error'
+                            : judgeResult.runtimeError
+                            ? 'Runtime Error'
+                            : judgeResult.timeLimitExceeded
+                            ? 'Time Limit Exceeded'
+                            : 'Program Output'}
+                        </label>
+                        <pre className="min-h-[8rem] whitespace-pre-wrap break-words rounded-md border border-border bg-surface p-3 text-xs font-mono text-primary">
+                          {judgeResult.compileError || judgeResult.runtimeError || judgeResult.timeLimitExceeded
+                            ? (judgeResult.errors || judgeResult.output || '(No output captured.)')
+                            : (judgeResult.output || judgeResult.errors || '(Program produced no output.)')}
+                        </pre>
+                        {judgeResult.success && judgeResult.errors && (
+                          <details className="text-xs">
+                            <summary className="cursor-pointer text-muted hover:text-secondary mb-1">stderr</summary>
+                            <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-surface p-3 font-mono text-muted">
+                              {judgeResult.errors}
+                            </pre>
+                          </details>
+                        )}
                       </div>
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      <label className="text-xs font-medium text-secondary">Expected Output</label>
-                      <div className="bg-surface border border-border/50 p-3 rounded-md text-xs font-mono text-primary">
-                        [0,1]
-                      </div>
-                    </div>
-                  </div>
-                </TabsContent>
-                
-                <TabsContent value="output" className="h-full m-0 p-5 overflow-y-auto">
-                  <div className="flex flex-col h-full max-w-2xl">
-                    <div className="flex justify-between items-center mb-6">
-                      <h3 className="text-sm font-medium text-primary">Output</h3>
-                      <span className="text-success text-xs font-medium flex items-center gap-1.5"><div className="w-1.5 h-1.5 rounded-full bg-success"></div> Accepted</span>
-                    </div>
-                    <div className="flex flex-col gap-4">
-                      <div>
-                        <label className="text-xs text-secondary mb-1.5 block">Your Output</label>
-                        <div className="bg-surface p-3 rounded-md border border-border text-xs font-mono text-primary">[0, 1]</div>
-                      </div>
-                      <div>
-                        <label className="text-xs text-secondary mb-1.5 block">Expected Output</label>
-                        <div className="bg-surface p-3 rounded-md border border-border text-xs font-mono text-primary">[0, 1]</div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-12 mt-8 text-xs">
-                      <div>
-                        <span className="text-muted block mb-1">Runtime</span>
-                        <span className="text-primary font-medium">3 ms</span>
-                      </div>
-                      <div>
-                        <span className="text-muted block mb-1">Memory</span>
-                        <span className="text-primary font-medium">42.1 MB</span>
-                      </div>
-                    </div>
-                  </div>
-                </TabsContent>
 
-                <TabsContent value="ai-review" className="h-full m-0 p-5 overflow-y-auto">
-                  <div className="flex flex-col max-w-2xl h-full">
-                    <div className="flex justify-between items-center mb-6">
-                      <h3 className="text-sm font-medium text-primary">AI Review</h3>
-                      <Button variant="outline" size="sm" className="h-7 text-xs bg-surface-elevated border-border/50">New Review</Button>
+                      <div className="grid grid-cols-2 gap-4 text-sm">
+                        <div className="rounded-md border border-border bg-surface p-3">
+                          <div className="text-xs text-muted mb-1">Execution Time</div>
+                          <div className="text-primary font-medium">{judgeResult.executionTime} ms</div>
+                        </div>
+                        <div className="rounded-md border border-border bg-surface p-3">
+                          <div className="text-xs text-muted mb-1">Exit Code</div>
+                          <div className={cn('font-medium', judgeResult.exitCode === 0 ? 'text-success' : 'text-destructive')}>{judgeResult.exitCode}</div>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </TabsContent>
+
+              <TabsContent value="ai-review" className="h-full m-0 p-5 overflow-y-auto">
+                <div className="flex flex-col max-w-2xl h-full">
+                  <div className="flex justify-between items-center mb-6">
+                    <h3 className="text-sm font-medium text-primary">AI Review</h3>
+                    <Button variant="outline" size="sm" className="h-7 text-xs bg-surface-elevated border-border/50">New Review</Button>
+                  </div>
+                  <div className="space-y-4">
+                    <p className="text-sm text-success font-medium">Great job! 🎉</p>
+                    <p className="text-sm text-secondary leading-relaxed">
+                      Your solution is correct and optimal. You used a HashMap to store the numbers and their indices, which gives O(n) time complexity and O(n) space complexity.
+                    </p>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm text-primary mb-2">Complexity</h4>
+                      <ul className="list-disc pl-5 text-sm text-secondary space-y-1">
+                        <li>Time: <code className="font-mono text-xs">O(n)</code></li>
+                        <li>Space: <code className="font-mono text-xs">O(n)</code></li>
+                      </ul>
                     </div>
-                    <div className="space-y-4">
-                      <p className="text-sm text-success font-medium">Great job! 🎉</p>
-                      <p className="text-sm text-secondary leading-relaxed">
-                        Your solution is correct and optimal. You used a HashMap to store the numbers and their indices, which gives O(n) time complexity and O(n) space complexity.
-                      </p>
-                      
-                      <div className="mt-4">
-                        <h4 className="text-sm text-primary mb-2">Complexity</h4>
-                        <ul className="list-disc pl-5 text-sm text-secondary space-y-1">
-                          <li>Time: <code className="font-mono text-xs">O(n)</code></li>
-                          <li>Space: <code className="font-mono text-xs">O(n)</code></li>
-                        </ul>
-                      </div>
-                      
-                      <div className="mt-4">
-                        <h4 className="text-sm text-primary mb-2">Suggestions</h4>
-                        <ul className="list-disc pl-5 text-sm text-secondary space-y-1">
-                          <li>Consider adding null/empty array checks for better robustness.</li>
-                        </ul>
-                      </div>
+
+                    <div className="mt-4">
+                      <h4 className="text-sm text-primary mb-2">Suggestions</h4>
+                      <ul className="list-disc pl-5 text-sm text-secondary space-y-1">
+                        <li>Consider adding null/empty array checks for better robustness.</li>
+                      </ul>
                     </div>
                   </div>
-                </TabsContent>
+                </div>
+              </TabsContent>
 
-                <TabsContent value="notes" className="h-full m-0 p-5 overflow-y-auto">
-                  <textarea 
-                    className="w-full h-full bg-transparent resize-none outline-none text-sm text-secondary placeholder:text-muted"
-                    placeholder="Write your notes for this problem here... (Markdown supported)"
-                  />
-                </TabsContent>
-              </div>
-            </Tabs>
-          </div>
+              <TabsContent value="notes" className="h-full m-0 p-5 overflow-y-auto">
+                <textarea
+                  className="w-full h-full bg-transparent resize-none outline-none text-sm text-secondary placeholder:text-muted"
+                  placeholder="Write your notes for this problem here... (Markdown supported)"
+                />
+              </TabsContent>
+            </div>
+          </Tabs>
         </div>
       </div>
     </div>
