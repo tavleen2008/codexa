@@ -14,5 +14,9 @@ contextBridge.exposeInMainWorld('codexa', {
   },
   workspace: {
     open: (sessionId: number) => ipcRenderer.invoke('workspace:open', sessionId)
+  },
+  solution: {
+    get:  (sessionId: number)               => ipcRenderer.invoke('solution:get',  sessionId),
+    save: (sessionId: number, code: string) => ipcRenderer.invoke('solution:save', sessionId, code),
   }
 });

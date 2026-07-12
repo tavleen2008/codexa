@@ -5,6 +5,7 @@ import { Input } from '../components/ui/Input';
 import { Textarea } from '../components/ui/Textarea';
 import { PageHeader } from '../components/common/PageHeader';
 import { ArrowLeft, Lightbulb } from 'lucide-react';
+import { parseProblem } from '../parser/problemParser';
 
 export function StartSessionPage() {
   const navigate = useNavigate();
@@ -25,29 +26,18 @@ export function StartSessionPage() {
       return null;
     }
 
-    const firstLine = statement.trim().split('\n')[0].trim();
-    const title = firstLine.substring(0, 100) || 'Untitled Problem';
-    
-    let source = 'Custom';
-    if (url.trim()) {
-      try {
-        const urlObj = new URL(url.trim());
-        if (urlObj.hostname.includes('leetcode.com')) source = 'LeetCode';
-        else if (urlObj.hostname.includes('geeksforgeeks.org')) source = 'GeeksforGeeks';
-        else if (urlObj.hostname.includes('codeforces.com')) source = 'Codeforces';
-        else source = urlObj.hostname.replace('www.', '');
-      } catch (e) {
-        // Fallback for invalid URLs
-      }
-    }
+    // Parse the pasted text to extract title, difficulty, source, and a
+    // cleaned statement.  Falls back to safe defaults on failure so data
+    // is never lost.
+    const parsed = parseProblem(statement);
 
     try {
       return await window.codexa.problem.create({
-        title,
-        statement: statement.trim(),
-        difficulty: 'medium',
-        source,
-        sourceUrl: url.trim() || null
+        title:      parsed.title,
+        statement:  parsed.statement,
+        difficulty: parsed.difficulty,
+        source:     parsed.source,
+        sourceUrl:  url.trim() || null,
       });
     } catch (error) {
       console.error(error);

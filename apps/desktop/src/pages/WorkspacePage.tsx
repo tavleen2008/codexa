@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus } from 'lucide-react';
+import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus, CheckCircle2, Circle, Loader2 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/Tabs';
@@ -13,15 +13,91 @@ export function WorkspacePage() {
   const [statementCollapsed, setStatementCollapsed] = useState(false);
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
+  // Managed here so Sprint 5 autosave can read it without structural changes.
+  const [code, setCode] = useState('');
+
+  type SaveStatus = 'unsaved' | 'saving' | 'saved';
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  const isSaving = useRef(false);
+  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!sessionId) return;
-    
+
     window.codexa.workspace.open(Number(sessionId)).then((workspaceData) => {
       setData(workspaceData || null);
+      // Pre-populate editor with any previously saved code.
+      setCode(workspaceData?.solution?.code ?? '');
+      setSaveStatus('saved');
       setLoading(false);
     });
   }, [sessionId]);
+
+  const showToast = useCallback((message: string, type: 'success' | 'error') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), type === 'success' ? 2000 : 4000);
+  }, []);
+
+  const save = useCallback(async (currentCode: string, showSuccessToast = false) => {
+    if (!sessionId || isSaving.current) return;
+    isSaving.current = true;
+    setSaveStatus('saving');
+
+    try {
+      await window.codexa.solution.save(Number(sessionId), currentCode);
+      setSaveStatus('saved');
+      setLastSavedAt(new Date());
+      if (showSuccessToast) showToast('Saved', 'success');
+    } catch {
+      setSaveStatus('unsaved');
+      showToast('Save failed. Will retry.', 'error');
+    } finally {
+      isSaving.current = false;
+    }
+  }, [sessionId, showToast]);
+
+  const handleCodeChange = useCallback((newCode: string) => {
+    setCode(newCode);
+    setSaveStatus('unsaved');
+
+    if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    autosaveTimer.current = setTimeout(() => save(newCode, false), 3000);
+  }, [save]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault();
+        if (saveStatus === 'unsaved') {
+          if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+          save(code, true);
+        } else {
+          showToast('Already saved.', 'success');
+        }
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [code, saveStatus, save, showToast]);
+
+  useEffect(() => {
+    const handler = () => {
+      if (document.visibilityState === 'hidden' && saveStatus === 'unsaved') {
+        save(code, false);
+      }
+    };
+    document.addEventListener('visibilitychange', handler);
+    return () => document.removeEventListener('visibilitychange', handler);
+  }, [code, saveStatus, save]);
+
+  useEffect(() => {
+    return () => {
+      if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    };
+  }, []);
 
   if (loading) {
     return <div className="flex h-full items-center justify-center text-muted bg-background">Loading workspace...</div>;
@@ -34,7 +110,22 @@ export function WorkspacePage() {
   const { problem, session } = data;
 
   return (
-    <div className="flex flex-col h-full w-full bg-background overflow-hidden">
+    <div className="flex flex-col h-full w-full bg-background overflow-hidden relative">
+      {/* Toast Notification */}
+      {toast && (
+        <div className="absolute top-16 right-4 z-50 animate-in fade-in slide-in-from-top-4 duration-300">
+          <div className={cn(
+            "flex items-center gap-2 px-4 py-2.5 rounded-md border shadow-lg text-sm font-medium",
+            toast.type === 'success' 
+              ? "bg-success/10 border-success/20 text-success" 
+              : "bg-destructive/10 border-destructive/20 text-destructive"
+          )}>
+            {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <X className="w-4 h-4" />}
+            {toast.message}
+          </div>
+        </div>
+      )}
+
       {/* Top Navigation / Toolbar */}
       <header className="flex items-center justify-between px-4 h-14 border-b border-border shrink-0 bg-sidebar/50">
         <div className="flex items-center gap-4">
@@ -53,6 +144,21 @@ export function WorkspacePage() {
         </div>
         
         <div className="flex items-center gap-2">
+          {/* Save Status Indicator */}
+          <div className="flex flex-col items-end justify-center mr-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium">
+              {saveStatus === 'saved' && <><CheckCircle2 className="w-3.5 h-3.5 text-success" /><span className="text-success">Saved</span></>}
+              {saveStatus === 'saving' && <><Loader2 className="w-3.5 h-3.5 text-muted animate-spin" /><span className="text-muted">Saving...</span></>}
+              {saveStatus === 'unsaved' && <><Circle className="w-3.5 h-3.5 text-warning fill-warning" /><span className="text-warning">Unsaved</span></>}
+            </div>
+            {lastSavedAt && saveStatus === 'saved' && (
+              <span className="text-[9px] text-muted font-mono leading-none mt-0.5">
+                Last saved: {lastSavedAt.toLocaleTimeString()}
+              </span>
+            )}
+          </div>
+          <div className="w-px h-6 bg-border mx-1" />
+
           <Button variant="outline" size="sm" className="h-9 px-4 gap-2 border-border/80 bg-surface hover:bg-surface-elevated">
             <Play className="w-4 h-4 text-primary" />
             <div className="flex flex-col items-start leading-none gap-0.5">
@@ -130,7 +236,11 @@ export function WorkspacePage() {
                 <Plus className="w-4 h-4 text-muted" />
               </div>
             </div>
-            <EditorPanel />
+            <EditorPanel
+              code={code}
+              language={session.language}
+              onChange={handleCodeChange}
+            />
           </div>
 
           {/* Bottom Half: Tabs */}

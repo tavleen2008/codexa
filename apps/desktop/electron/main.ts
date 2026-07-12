@@ -11,6 +11,7 @@ import {
 } from '../src/services/problem.service.js';
 import { createSession } from '../src/services/session.service.js';
 import { getWorkspace } from '../src/services/workspace.service.js';
+import { getSolution, saveSolution } from '../src/services/solution.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,6 +57,9 @@ app.whenReady().then(() => {
 
   ipcMain.handle('session:create', (_, problemId, language) => createSession(problemId, language));
   ipcMain.handle('workspace:open', (_, sessionId) => getWorkspace(sessionId));
+
+  ipcMain.handle('solution:get',  (_, sessionId)       => getSolution(sessionId));
+  ipcMain.handle('solution:save', (_, sessionId, code) => saveSolution(sessionId, code));
 
   // Apply any pending database migrations before opening the window.
   // This is synchronous and fast on subsequent launches (journal skips applied migrations).

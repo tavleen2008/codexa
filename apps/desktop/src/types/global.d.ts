@@ -25,6 +25,10 @@ declare global {
       workspace: {
         open: (sessionId: number) => Promise<WorkspaceData | undefined>;
       };
+      solution: {
+        get:  (sessionId: number)               => Promise<Solution | undefined>;
+        save: (sessionId: number, code: string) => Promise<Solution>;
+      };
     };
   }
 }
