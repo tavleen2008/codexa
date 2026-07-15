@@ -281,7 +281,7 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<J
 
       return createResult({
         success: outputMatches,
-        output: runResult.stdout,
+        output: normalizeOutput(runResult.stdout),
         errors: outputMatches
           ? runResult.stderr
           : `Wrong answer. Expected:\n${expectedOutput || '(empty)'}\n\nReceived:\n${runResult.stdout || '(empty)'}`,
