@@ -9,3 +9,37 @@ html, body, #root {
 body {
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
+
+/* Resizable Panels Styles */
+[data-panel-group-direction="vertical"] > [data-resizable-handle] {
+  height: 8px;
+  width: 100%;
+  cursor: row-resize;
+  transition: background-color 150ms ease-in-out;
+}
+
+[data-panel-group-direction="vertical"] > [data-resizable-handle]:hover {
+  background-color: rgba(139, 92, 246, 0.3) !important;
+}
+
+[data-panel-group-direction="vertical"] > [data-resizable-handle]:active {
+  background-color: rgba(139, 92, 246, 0.5) !important;
+}
+
+/* Resizable Handle visual indicator */
+[data-resizable-handle]::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 3px;
+  background-color: rgba(139, 92, 246, 0.4);
+  border-radius: 2px;
+  transition: all 150ms ease-in-out;
+}
+
+[data-resizable-handle]:hover::after {
+  background-color: rgba(139, 92, 246, 0.8);
+}

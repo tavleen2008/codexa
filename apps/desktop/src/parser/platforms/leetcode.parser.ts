@@ -45,14 +45,15 @@ function findInHead(
  *   "Two Sum"            ← sometimes without number
  */
 export function parseLeetCodeTitle(allLines: string[]): string {
+  const noiseRe = /(?:Easy|Medium|Hard)(?:Topics)?(?:Companies)?(?:premium)?(?:lock)?(?:icon)?.*$/i;
   // Numbered title: most reliable — grab capture group 2
   const numbered = findInHead(allLines, /^(\d{1,4})\.\s+(.+)$/, 15);
-  if (numbered) return numbered[2].trim();
+  if (numbered) return numbered[2].replace(noiseRe, '').trim();
 
   // Fallback: first reasonably-sized line that doesn't start with a digit
   for (const line of allLines.slice(0, 20)) {
     if (line.length > 0 && line.length <= 120 && !/^\d/.test(line)) {
-      return line;
+      return line.replace(noiseRe, '').trim();
     }
   }
   return 'Untitled Problem';
@@ -91,17 +92,35 @@ const UI_NOISE = new Set([
   'cookie policy', 'privacy policy', 'terms of service',
   'back', 'next', 'previous', 'home', 'explore',
   'problems', 'contest', 'discuss', 'store', 'premium', 'subscribe',
+  'solved', 'unsolved', 'topics', 'companies', 'hint', 'editorial',
+  'solutions', 'submissions', 'my submissions', 'related topics',
 ]);
 
+const STATEMENT_FOOTER_RE = /^\s*(related topics|companies|hints?|editorial|solutions|submissions|my submissions)\s*:?[\s]*$/i;
+
+function isStatementHeaderNoise(line: string, title: string | undefined): boolean {
+  const trimmed = line.trim();
+  const lower = trimmed.toLowerCase();
+  return UI_NOISE.has(lower)
+    || /^(easy|medium|hard)$/i.test(trimmed)
+    || /^\d{1,4}\.\s+/.test(trimmed)
+    || (title !== undefined && trimmed === title)
+    || /^\d+\s*(likes?|dislikes?)$/i.test(trimmed)
+    || /^(locked|premium)$/i.test(trimmed);
+}
+
 export function parseLeetCodeStatement(rawText: string): string {
-  return rawText
-    .split(/\r?\n/)
-    .filter((line) => {
-      const t = line.trim().toLowerCase();
-      return !UI_NOISE.has(t);
-    })
-    .join('\n')
-    .trim();
+  const lines = rawText.split(/\r?\n/);
+  const title = parseLeetCodeTitle(toLines(rawText));
+  const statement: string[] = [];
+
+  for (const line of lines) {
+    if (STATEMENT_FOOTER_RE.test(line)) break;
+    if (isStatementHeaderNoise(line, title)) continue;
+    statement.push(line);
+  }
+
+  return statement.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +182,7 @@ export function parseLeetCodeExamples(rawText: string): ParsedExample[] {
   const examples: ParsedExample[] = [];
 
   // Split on "Example N:" boundaries
-  const exampleHeaderRe = /\bExample\s+\d+\s*:/gi;
+  const exampleHeaderRe = /\bExample\s+\d+\s*:?/gi;
   const headers: RegExpExecArray[] = [];
   let m: RegExpExecArray | null;
   while ((m = exampleHeaderRe.exec(rawText)) !== null) {
@@ -174,7 +193,15 @@ export function parseLeetCodeExamples(rawText: string): ParsedExample[] {
 
   for (let i = 0; i < headers.length; i++) {
     const start = headers[i].index + headers[i][0].length;
-    const end = i + 1 < headers.length ? headers[i + 1].index : rawText.length;
+    let end = i + 1 < headers.length ? headers[i + 1].index : rawText.length;
+
+    if (i === headers.length - 1) {
+      const nextSection = /\b(?:Constraints|Follow[- ]up|Note|Hints?|Related Topics|Topics|Companies)\s*:/i.exec(rawText.slice(start));
+      if (nextSection) {
+        end = start + nextSection.index;
+      }
+    }
+
     const block = rawText.slice(start, end);
 
     const example = extractExampleBlock(block);
@@ -190,28 +217,28 @@ export function parseLeetCodeExamples(rawText: string): ParsedExample[] {
  */
 function extractExampleBlock(block: string): ParsedExample | null {
   // Find Input section
-  const inputMatch = /\bInput\s*:\s*/i.exec(block);
+  const inputMatch = /\bInput\s*:?\s*/i.exec(block);
   if (!inputMatch) return null;
 
   // Find Output section
-  const outputMatch = /\bOutput\s*:\s*/i.exec(block);
-  if (!outputMatch) return null;
-
-  // Find optional Explanation section
-  const explanationMatch = /\bExplanation\s*:\s*/i.exec(block);
-
-  // Extract input text: between "Input:" and "Output:"
+  const outputMatch = /\bOutput\s*:?\s*/i.exec(block);
+  
+  // Extract input text: between "Input:" and "Output:" (or end of block if no output)
   const inputRaw = block
-    .slice(inputMatch.index + inputMatch[0].length, outputMatch.index)
+    .slice(inputMatch.index + inputMatch[0].length, outputMatch ? outputMatch.index : block.length)
     .trim();
 
-  // Extract output text: between "Output:" and "Explanation:" (or end of block)
-  const outputEnd = explanationMatch ? explanationMatch.index : block.length;
-  const outputRaw = block
-    .slice(outputMatch.index + outputMatch[0].length, outputEnd)
-    .trim();
+  let outputRaw = '';
+  const explanationMatch = /\bExplanation\s*:?\s*/i.exec(block);
 
-  if (!inputRaw || !outputRaw) return null;
+  if (outputMatch) {
+    const outputEnd = explanationMatch ? explanationMatch.index : block.length;
+    outputRaw = block
+      .slice(outputMatch.index + outputMatch[0].length, outputEnd)
+      .trim();
+  }
+
+  if (!inputRaw && !outputRaw) return null;
 
   const example: ParsedExample = {
     input: normalizeLeetCodeInput(collapseLines(inputRaw)),

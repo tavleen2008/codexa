@@ -20,6 +20,14 @@ export function getWorkspace(sessionId: number): WorkspaceData | undefined {
 
   if (!session) return undefined;
 
+  // Keep recency accurate even when a workspace is opened directly by URL.
+  const [openedSession] = db
+    .update(sessions)
+    .set({ lastOpened: new Date() })
+    .where(eq(sessions.id, sessionId))
+    .returning()
+    .all();
+
   const problem = db
     .select()
     .from(problems)
@@ -47,7 +55,7 @@ export function getWorkspace(sessionId: number): WorkspaceData | undefined {
     .all();
 
   return {
-    session,
+    session: openedSession,
     problem,
     solution,
     notes: note,

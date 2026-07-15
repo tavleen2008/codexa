@@ -6,7 +6,7 @@
  * never from React renderer code.
  */
 
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { db } from '../database/db.js';
 import { problems } from '../database/schema.js';
 import type { NewProblem, Problem } from '../database/schema.js';
@@ -42,6 +42,19 @@ export function createProblem(input: CreateProblemInput): Problem {
 // No pagination yet — the library is expected to be small in v1.
 export function getProblems(): Problem[] {
   return db.select().from(problems).all();
+}
+
+export function getFavoriteProblems(): Problem[] {
+  return db
+    .select()
+    .from(problems)
+    .where(eq(problems.isFavorite, true))
+    .orderBy(desc(problems.updatedAt))
+    .all();
+}
+
+export function setProblemFavorite(id: number, isFavorite: boolean): Problem | undefined {
+  return updateProblem(id, { isFavorite });
 }
 
 // ---------------------------------------------------------------------------

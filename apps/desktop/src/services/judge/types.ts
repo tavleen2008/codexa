@@ -8,3 +8,19 @@ export interface JudgeResult {
   executionTime: number;
   exitCode: number;
 }
+
+export interface TestCaseRunResult extends JudgeResult {
+  testCaseId: number;
+  input: string;
+  expectedOutput: string;
+}
+
+export interface RunAllResult {
+  success: boolean;
+  compileError: boolean;
+  total: number;
+  passed: number;
+  executionTime: number;
+  errors: string;
+  results: TestCaseRunResult[];
+}

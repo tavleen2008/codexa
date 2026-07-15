@@ -1,7 +1,8 @@
 import type { CreateProblemInput, UpdateProblemInput } from '../services/problem.service.js';
 import type { Problem, Session, Solution, Note, TestCase } from '../database/schema.js';
-import type { JudgeResult } from '../services/judge/types.js';
+import type { JudgeResult, RunAllResult } from '../services/judge/types.js';
 import type { CreateTestCaseInput, UpdateTestCaseInput } from '../services/testCase.service.js';
+import type { RecentSession } from '../services/session.service.js';
 
 declare global {
   interface WorkspaceData {
@@ -21,19 +22,28 @@ declare global {
         getById: (id: number) => Promise<Problem | undefined>;
         update: (id: number, input: UpdateProblemInput) => Promise<Problem | undefined>;
         delete: (id: number) => Promise<boolean>;
+        getFavorites: () => Promise<Problem[]>;
+        setFavorite: (id: number, isFavorite: boolean) => Promise<Problem | undefined>;
       };
       session: {
         create: (problemId: number, language: string) => Promise<Session>;
+        getRecent: (limit: number) => Promise<RecentSession[]>;
+        getOrCreate: (problemId: number, language: string) => Promise<Session>;
       };
       workspace: {
         open: (sessionId: number) => Promise<WorkspaceData | undefined>;
       };
       solution: {
-        get:  (sessionId: number)               => Promise<Solution | undefined>;
+        get: (sessionId: number) => Promise<Solution | undefined>;
         save: (sessionId: number, code: string) => Promise<Solution>;
+      };
+      notes: {
+        get: (sessionId: number) => Promise<Note | undefined>;
+        save: (sessionId: number, content: string) => Promise<Note>;
       };
       judge: {
         run: (sessionId: number, testCaseId?: number) => Promise<JudgeResult>;
+        runAll: (sessionId: number) => Promise<RunAllResult>;
       };
       testCase: {
         create: (input: CreateTestCaseInput) => Promise<TestCase>;
@@ -41,8 +51,11 @@ declare global {
         update: (id: number, input: UpdateTestCaseInput) => Promise<TestCase | undefined>;
         delete: (id: number) => Promise<boolean>;
       };
+      system: {
+        openExternal: (url: string) => Promise<void>;
+      };
     };
   }
 }
 
-export {};
+export { };

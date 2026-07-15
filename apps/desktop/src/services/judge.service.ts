@@ -2,9 +2,12 @@ import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import { db } from '../database/db.js';
+import { sessions } from '../database/schema.js';
 import { getSolution } from './solution.service.js';
-import { getTestCase } from './testCase.service.js';
-import type { JudgeResult } from './judge/types.js';
+import { getTestCase, getTestCases } from './testCase.service.js';
+import type { JudgeResult, RunAllResult, TestCaseRunResult } from './judge/types.js';
 
 type ProcessResult = {
   stdout: string;
@@ -34,6 +37,10 @@ function createResult(
 
 function getExecutableName(command: 'javac' | 'java'): string {
   return process.platform === 'win32' ? `${command}.exe` : command;
+}
+
+function normalizeOutput(value: string): string {
+  return value.replace(/\r\n/g, '\n').trim();
 }
 
 function runProcess(command: 'javac' | 'java', args: string[], cwd: string, timeoutMs: number, stdinData?: string): Promise<ProcessResult> {
@@ -113,6 +120,96 @@ async function runJavaProgram(tempDir: string, stdinData?: string): Promise<Proc
   return runProcess('java', ['Solution'], tempDir, TIME_LIMIT_MS, stdinData);
 }
 
+function asTestResult(testCaseId: number, input: string, expectedOutput: string, result: JudgeResult): TestCaseRunResult {
+  return { testCaseId, input, expectedOutput, ...result };
+}
+
+/** Compile once, then run the active solution against every stored test case. */
+export async function runJavaAll(sessionId: number): Promise<RunAllResult> {
+  const startedAt = Date.now();
+  const session = db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+  if (!session) {
+    return { success: false, compileError: false, total: 0, passed: 0, executionTime: 0, errors: 'Session not found.', results: [] };
+  }
+
+  const testCases = getTestCases(session.problemId);
+  if (testCases.length === 0) {
+    return { success: false, compileError: false, total: 0, passed: 0, executionTime: 0, errors: 'No test cases are available. Add one or import examples first.', results: [] };
+  }
+
+  const solution = getSolution(sessionId);
+  if (!solution?.code?.trim()) {
+    return {
+      success: false,
+      compileError: false,
+      total: testCases.length,
+      passed: 0,
+      executionTime: Date.now() - startedAt,
+      errors: 'No solution code is available for this session.',
+      results: testCases.map((testCase) => asTestResult(testCase.id, testCase.input, testCase.expectedOutput, createResult({ errors: 'No solution code is available for this session.' }))),
+    };
+  }
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codexa-java-'));
+  try {
+    await fs.writeFile(path.join(tempDir, 'Solution.java'), solution.code, 'utf8');
+    const compileResult = await compileJava(tempDir);
+    if (compileResult.timedOut || compileResult.exitCode !== 0) {
+      const errors = compileResult.stderr || compileResult.stdout || 'Compilation failed.';
+      const failure = createResult({ compileError: true, errors, exitCode: compileResult.exitCode ?? 1, executionTime: Date.now() - startedAt });
+      return {
+        success: false,
+        compileError: true,
+        total: testCases.length,
+        passed: 0,
+        executionTime: Date.now() - startedAt,
+        errors,
+        results: testCases.map((testCase) => asTestResult(testCase.id, testCase.input, testCase.expectedOutput, failure)),
+      };
+    }
+
+    const results: TestCaseRunResult[] = [];
+    for (const testCase of testCases) {
+      const caseStartedAt = Date.now();
+      const runResult = await runJavaProgram(tempDir, testCase.input);
+      const executionTime = Date.now() - caseStartedAt;
+      let result: JudgeResult;
+
+      if (runResult.timedOut) {
+        result = createResult({ timeLimitExceeded: true, output: runResult.stdout, errors: `Execution timed out after ${TIME_LIMIT_MS}ms.`, executionTime, exitCode: 124 });
+      } else if (runResult.exitCode !== 0) {
+        result = createResult({ runtimeError: true, output: runResult.stdout, errors: runResult.stderr || 'The program exited with a runtime error.', executionTime, exitCode: runResult.exitCode ?? 1 });
+      } else {
+        const passed = normalizeOutput(runResult.stdout) === normalizeOutput(testCase.expectedOutput);
+        result = createResult({
+          success: passed,
+          output: runResult.stdout,
+          errors: passed ? runResult.stderr : `Wrong answer. Expected:\n${testCase.expectedOutput || '(empty)'}\n\nReceived:\n${runResult.stdout || '(empty)'}`,
+          executionTime,
+          exitCode: runResult.exitCode ?? 0,
+        });
+      }
+      results.push(asTestResult(testCase.id, testCase.input, testCase.expectedOutput, result));
+    }
+
+    const passed = results.filter((result) => result.success).length;
+    return {
+      success: passed === testCases.length,
+      compileError: false,
+      total: testCases.length,
+      passed,
+      executionTime: Date.now() - startedAt,
+      errors: '',
+      results,
+    };
+  } catch (error) {
+    const errors = error instanceof Error ? error.message : 'An unexpected internal error occurred.';
+    return { success: false, compileError: false, total: testCases.length, passed: 0, executionTime: Date.now() - startedAt, errors, results: [] };
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
 export async function runJava(sessionId: number, testCaseId?: number): Promise<JudgeResult> {
   const startedAt = Date.now();
 
@@ -145,10 +242,12 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<J
       }
 
       let stdinData: string | undefined = undefined;
+      let expectedOutput: string | undefined = undefined;
       if (testCaseId) {
         const tc = getTestCase(testCaseId);
         if (tc) {
           stdinData = tc.input;
+          expectedOutput = tc.expectedOutput;
         }
       }
 
@@ -177,10 +276,15 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<J
         });
       }
 
+      const outputMatches = expectedOutput === undefined
+        || normalizeOutput(runResult.stdout) === normalizeOutput(expectedOutput);
+
       return createResult({
-        success: true,
+        success: outputMatches,
         output: runResult.stdout,
-        errors: runResult.stderr,
+        errors: outputMatches
+          ? runResult.stderr
+          : `Wrong answer. Expected:\n${expectedOutput || '(empty)'}\n\nReceived:\n${runResult.stdout || '(empty)'}`,
         executionTime,
         exitCode: runResult.exitCode ?? 0
       });

@@ -7,25 +7,37 @@ contextBridge.exposeInMainWorld('codexa', {
     getAll: () => ipcRenderer.invoke('problem:getAll'),
     getById: (id: number) => ipcRenderer.invoke('problem:getById', id),
     update: (id: number, input: any) => ipcRenderer.invoke('problem:update', id, input),
-    delete: (id: number) => ipcRenderer.invoke('problem:delete', id)
+    delete: (id: number) => ipcRenderer.invoke('problem:delete', id),
+    getFavorites: () => ipcRenderer.invoke('problem:getFavorites'),
+    setFavorite: (id: number, isFavorite: boolean) => ipcRenderer.invoke('problem:setFavorite', id, isFavorite)
   },
   session: {
-    create: (problemId: number, language: string) => ipcRenderer.invoke('session:create', problemId, language)
+    create: (problemId: number, language: string) => ipcRenderer.invoke('session:create', problemId, language),
+    getRecent: (limit: number) => ipcRenderer.invoke('session:getRecent', limit),
+    getOrCreate: (problemId: number, language: string) => ipcRenderer.invoke('session:getOrCreate', problemId, language)
   },
   workspace: {
     open: (sessionId: number) => ipcRenderer.invoke('workspace:open', sessionId)
   },
   solution: {
-    get:  (sessionId: number)               => ipcRenderer.invoke('solution:get',  sessionId),
+    get: (sessionId: number) => ipcRenderer.invoke('solution:get', sessionId),
     save: (sessionId: number, code: string) => ipcRenderer.invoke('solution:save', sessionId, code),
   },
+  notes: {
+    get: (sessionId: number) => ipcRenderer.invoke('notes:get', sessionId),
+    save: (sessionId: number, content: string) => ipcRenderer.invoke('notes:save', sessionId, content),
+  },
   judge: {
-    run: (sessionId: number, testCaseId?: number) => ipcRenderer.invoke('judge:run', sessionId, testCaseId)
+    run: (sessionId: number, testCaseId?: number) => ipcRenderer.invoke('judge:run', sessionId, testCaseId),
+    runAll: (sessionId: number) => ipcRenderer.invoke('judge:runAll', sessionId)
   },
   testCase: {
     create: (input: any) => ipcRenderer.invoke('testCase:create', input),
     getAll: (problemId: number) => ipcRenderer.invoke('testCase:getAll', problemId),
     update: (id: number, input: any) => ipcRenderer.invoke('testCase:update', id, input),
     delete: (id: number) => ipcRenderer.invoke('testCase:delete', id)
+  },
+  system: {
+    openExternal: (url: string) => ipcRenderer.invoke('system:openExternal', url)
   }
 });

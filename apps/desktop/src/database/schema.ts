@@ -44,6 +44,9 @@ export const problems = sqliteTable('problems', {
   /** Original URL of the problem page (used for "Open Original" action). */
   sourceUrl: text('source_url'),
 
+  /** User-managed bookmark shown in the Favorites library tab. */
+  isFavorite: integer('is_favorite', { mode: 'boolean' }).notNull().default(false),
+
   /** Unix timestamp (seconds) when the problem was first imported. */
   createdAt: integer('created_at', { mode: 'timestamp' })
     .notNull()

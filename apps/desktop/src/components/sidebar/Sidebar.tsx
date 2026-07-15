@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+import type { RecentSession } from '../../services/session.service';
 import { 
   Library, 
   Star, 
@@ -16,20 +17,25 @@ import { cn } from '../../lib/utils';
 
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
+  const [recentSessions, setRecentSessions] = useState<RecentSession[]>([]);
+  const [isLoadingRecents, setIsLoadingRecents] = useState(true);
+  const location = useLocation();
+
+  useEffect(() => {
+    let active = true;
+    setIsLoadingRecents(true);
+    window.codexa.session.getRecent(5)
+      .then((sessions) => { if (active) setRecentSessions(sessions); })
+      .catch(() => { if (active) setRecentSessions([]); })
+      .finally(() => { if (active) setIsLoadingRecents(false); });
+    return () => { active = false; };
+  }, [location.pathname]);
 
   const navItems = [
     { icon: <Library className="w-4 h-4" />, label: 'Library', to: '/library' },
     { icon: <Star className="w-4 h-4" />, label: 'Favorites', to: '/favorites' },
     { icon: <Clock className="w-4 h-4" />, label: 'Recent', to: '/recent' },
     { icon: <FileText className="w-4 h-4" />, label: 'Notes', to: '/notes' },
-  ];
-
-  const recentSessions = [
-    { title: 'Two Sum', to: '/workspace?id=1' },
-    { title: 'LRU Cache', to: '/workspace?id=2' },
-    { title: 'Merge Intervals', to: '/workspace?id=3' },
-    { title: 'Valid Parentheses', to: '/workspace?id=4' },
-    { title: 'Binary Tree Inorder Traversal', to: '/workspace?id=5' },
   ];
 
   return (
@@ -100,10 +106,14 @@ export function Sidebar() {
               Recent Sessions
             </h4>
             <div className="space-y-1">
-              {recentSessions.map((session) => (
+              {isLoadingRecents ? (
+                <div className="px-3 py-2 text-xs text-muted">Loading…</div>
+              ) : recentSessions.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-muted">No recent sessions.</div>
+              ) : recentSessions.map((session) => (
                 <NavLink
-                  key={session.title}
-                  to={session.to}
+                  key={session.sessionId}
+                  to={`/workspace/${session.sessionId}`}
                   className={({ isActive }) => cn(
                     "flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors",
                     isActive 

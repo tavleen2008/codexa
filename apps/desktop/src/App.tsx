@@ -18,7 +18,7 @@ const App = () => {
           <Route path="preferences" element={<PreferencesPage />} />
           
           {/* Placeholders for other sidebar links */}
-          <Route path="favorites" element={<LibraryPage />} />
+          <Route path="favorites" element={<LibraryPage favoritesOnly />} />
           <Route path="recent" element={<LibraryPage />} />
           <Route path="notes" element={<LibraryPage />} />
         </Route>

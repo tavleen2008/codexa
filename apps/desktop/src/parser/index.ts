@@ -38,16 +38,20 @@ function makeFallback(rawText: string): ParsedProblem {
 // Platform detection
 // ---------------------------------------------------------------------------
 
-function detectPlatform(rawText: string): Platform {
+function detectPlatform(rawText: string, sourceHint?: string): Platform {
   const head = rawText.slice(0, 2000).toLowerCase();
+  const hint = sourceHint?.toLowerCase() ?? '';
 
-  if (head.includes('leetcode')) return 'LeetCode';
-  if (head.includes('geeksforgeeks') || / gfg /i.test(head)) return 'GeeksForGeeks';
-  if (head.includes('codeforces')) return 'Codeforces';
-  if (head.includes('atcoder')) return 'AtCoder';
+  if (head.includes('leetcode') || hint.includes('leetcode.com')) return 'LeetCode';
+  if (head.includes('geeksforgeeks') || hint.includes('geeksforgeeks.org') || / gfg /i.test(head)) return 'GeeksForGeeks';
+  if (head.includes('codeforces') || hint.includes('codeforces.com')) return 'Codeforces';
+  if (head.includes('atcoder') || hint.includes('atcoder.jp')) return 'AtCoder';
 
   // LeetCode secondary fingerprint: numbered problem title near top
   if (/^\d{1,4}\.\s+\S/m.test(rawText.slice(0, 800))) return 'LeetCode';
+
+  // LeetCode tertiary fingerprint: typical Example structure
+  if (/Example 1:[\s\S]{0,100}Input:/i.test(head)) return 'LeetCode';
 
   // Codeforces secondary fingerprint: time + memory limits
   if (/time limit/i.test(head) && /memory limit/i.test(head)) return 'Codeforces';
@@ -67,12 +71,12 @@ function detectPlatform(rawText: string): Platform {
  *          constraints, and examples. Never throws — on any failure the
  *          fallback values are returned and the full raw text is preserved.
  */
-export function parseProblem(rawText: string): ParsedProblem {
+export function parseProblem(rawText: string, sourceHint?: string): ParsedProblem {
   if (!rawText || !rawText.trim()) {
     return makeFallback(rawText ?? '');
   }
 
-  const platform = detectPlatform(rawText);
+  const platform = detectPlatform(rawText, sourceHint);
 
   try {
     switch (platform) {

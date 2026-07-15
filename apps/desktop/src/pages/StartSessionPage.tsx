@@ -7,6 +7,25 @@ import { PageHeader } from '../components/common/PageHeader';
 import { ArrowLeft, Lightbulb } from 'lucide-react';
 import { parseProblem } from '../parser/index';
 
+/**
+ * Some sites put mathematical exponents in <sup> tags. Their plain-text
+ * clipboard representation can collapse 2<sup>31</sup> into 231; recover the
+ * intended caret notation before the problem is ever parsed or stored.
+ */
+function getProblemPasteText(event: React.ClipboardEvent<HTMLTextAreaElement>): string {
+  const plainText = event.clipboardData.getData('text/plain');
+  const html = event.clipboardData.getData('text/html');
+  if (!html || !/<sup\b/i.test(html)) return plainText;
+
+  const container = document.createElement('div');
+  container.innerHTML = html;
+  container.querySelectorAll('sup').forEach((superscript) => {
+    superscript.textContent = `^${superscript.textContent ?? ''}`;
+  });
+  const reconstructed = container.innerText.trim();
+  return reconstructed || plainText;
+}
+
 export function StartSessionPage() {
   const navigate = useNavigate();
   const [statement, setStatement] = useState('');
@@ -20,6 +39,16 @@ export function StartSessionPage() {
     }
   };
 
+  const handleProblemPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedText = getProblemPasteText(event);
+    const plainText = event.clipboardData.getData('text/plain');
+    if (pastedText === plainText) return;
+
+    event.preventDefault();
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    setStatement((current) => `${current.slice(0, selectionStart)}${pastedText}${current.slice(selectionEnd)}`);
+  };
+
   const saveProblem = async () => {
     if (!statement.trim()) {
       showToast('Problem statement cannot be empty.', 'error');
@@ -29,7 +58,9 @@ export function StartSessionPage() {
     // Parse the pasted text to extract title, difficulty, source, and a
     // cleaned statement.  Falls back to safe defaults on failure so data
     // is never lost.
-    const parsed = parseProblem(statement);
+    // The source URL is a reliable platform hint when copied page text omits
+    // LeetCode's branding or the numbered title.
+    const parsed = parseProblem(statement, url.trim());
 
     try {
       // The schema allows only 'easy' | 'medium' | 'hard'.
@@ -46,18 +77,17 @@ export function StartSessionPage() {
 
       // Auto-create one TestCase row for every parsed example.
       // isExample=true marks them as platform-provided (not user-created).
-      for (const example of parsed.examples) {
-        try {
-          await window.codexa.testCase.create({
-            problemId:      problem.id,
-            input:          example.input,
-            expectedOutput: example.expectedOutput,
-            isExample:      true,
-          });
-        } catch (tcErr) {
-          // Non-fatal: log and continue. User can still add test cases manually.
-          console.warn('Failed to create example test case:', tcErr);
-        }
+      const exampleResults = await Promise.allSettled(parsed.examples.map((example) =>
+        window.codexa.testCase.create({
+          problemId:      problem.id,
+          input:          example.input,
+          expectedOutput: example.expectedOutput,
+          isExample:      true,
+        })
+      ));
+      const failedExamples = exampleResults.filter((result) => result.status === 'rejected').length;
+      if (failedExamples > 0) {
+        showToast(`${failedExamples} example test case${failedExamples === 1 ? '' : 's'} could not be imported.`, 'error');
       }
 
       return problem;
@@ -118,6 +148,7 @@ export function StartSessionPage() {
             className="flex-1 resize-none font-mono text-sm leading-relaxed"
             value={statement}
             onChange={(e) => setStatement(e.target.value)}
+            onPaste={handleProblemPaste}
           />
           <div className="flex items-start gap-2 mt-2 p-3 bg-surface-elevated rounded-md border border-border">
             <Lightbulb className="w-4 h-4 text-warning mt-0.5 shrink-0" />
