@@ -3,13 +3,19 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus, CheckCircle2, Circle, Loader2, Trash } from 'lucide-react';
 import MonacoEditor from '@monaco-editor/react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
-import type { TestCase } from '../database/schema.js';
+import type { TestCase, StructuredTestCaseRow } from '../database/schema.js';
+import type { ProblemMetadata } from '../parser/types.js';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/Tabs';
 import { EditorPanel } from '../components/workspace/EditorPanel';
+import { ReviewPanel } from '../components/workspace/ReviewPanel';
+import { InterviewTestCasePanel } from '../components/workspace/InterviewTestCasePanel';
 import { cn } from '../lib/utils';
 import { parseProblem } from '../parser/index';
+import { reviewService } from '../review/ReviewService';
+import { ReviewError } from '../review/ReviewTypes';
+import type { AIReview, ReviewTiming } from '../review/ReviewTypes';
 
 // ---------------------------------------------------------------------------
 // TestCaseEditor — Monaco-backed editor with a manual Save button
@@ -65,10 +71,19 @@ export function WorkspacePage() {
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [testCases, setTestCases] = useState<TestCase[]>([]);
+  const [structuredTestCases, setStructuredTestCases] = useState<StructuredTestCaseRow[]>([]);
   const [selectedTestCaseId, setSelectedTestCaseId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState('testcases');
   const [judgeResult, setJudgeResult] = useState<any>(null);
   const [isRunning, setIsRunning] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState('');
+
+  // AI Review state
+  const [review, setReview] = useState<AIReview | null>(null);
+  const [reviewTiming, setReviewTiming] = useState<ReviewTiming | null>(null);
+  const [isReviewing, setIsReviewing] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   // Managed here so autosave can read it without structural changes.
   const [code, setCode] = useState('');
@@ -89,18 +104,40 @@ export function WorkspacePage() {
   useEffect(() => {
     if (!sessionId) return;
 
-    window.codexa.workspace.open(Number(sessionId)).then((workspaceData) => {
+    let cancelled = false;
+
+    const loadWorkspace = async () => {
+      const workspaceData = await window.codexa.workspace.open(Number(sessionId));
+      if (cancelled) return;
+
       setData(workspaceData || null);
-      setCode(workspaceData?.solution?.code ?? '');
+
+      const savedCode = workspaceData?.solution?.code ?? '';
+      const starterCode = workspaceData?.problem?.mode === 'interview'
+        ? await window.codexa.session.getStarterCode(Number(sessionId))
+        : null;
+
+      setCode(savedCode || starterCode || '');
       setNotesText(workspaceData?.notes?.content ?? '');
 
       const tcs = workspaceData?.testCases || [];
       setTestCases(tcs);
-      if (tcs.length > 0) setSelectedTestCaseId(tcs[0].id);
+
+      const stcs = workspaceData?.structuredTestCases || [];
+      setStructuredTestCases(stcs);
+
+      const firstId = workspaceData?.problem?.mode === 'interview'
+        ? (stcs.length > 0 ? stcs[0].id : null)
+        : (tcs.length > 0 ? tcs[0].id : null);
+      setSelectedTestCaseId(firstId);
 
       setSaveStatus('saved');
       setLoading(false);
-    });
+    };
+
+    void loadWorkspace();
+
+    return () => { cancelled = true; };
   }, [sessionId]);
 
   // -------------------------------------------------------------------------
@@ -110,6 +147,17 @@ export function WorkspacePage() {
     setToast({ message, type });
     setTimeout(() => setToast(null), type === 'success' ? 2000 : 4000);
   }, []);
+
+  // Listen for toast events bubbled up from child components (e.g. InterviewTestCasePanel)
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const { msg, type } = (e as CustomEvent<{ msg: string; type: 'success' | 'error' }>).detail;
+      showToast(msg, type);
+    };
+    window.addEventListener('codexa:toast', handler);
+    return () => window.removeEventListener('codexa:toast', handler);
+  }, [showToast]);
+
 
   // -------------------------------------------------------------------------
   // Code autosave
@@ -179,6 +227,71 @@ export function WorkspacePage() {
   }, [sessionId, code, save, selectedTestCaseId, showToast]);
 
   // -------------------------------------------------------------------------
+  // AI Review
+  // -------------------------------------------------------------------------
+  const handleAIReview = useCallback(async () => {
+    if (!data || !sessionId || isReviewing) return;
+
+    setIsReviewing(true);
+    setReviewError(null);
+    setActiveTab('ai-review');
+
+    // Build selectedTestCase block from last judge result
+    const selectedTestCase = selectedTestCaseId
+      ? (() => {
+          const tc = testCases.find(t => t.id === selectedTestCaseId);
+          return tc ? {
+            input: tc.input,
+            expectedOutput: tc.expectedOutput,
+            actualOutput: judgeResult?.output ?? judgeResult?.errors ?? '',
+          } : undefined;
+        })()
+      : undefined;
+
+    // Derive a human-readable execution status from the last judge result
+    const executionStatus = judgeResult
+      ? judgeResult.compileError        ? 'Compilation Error'
+        : judgeResult.runtimeError      ? 'Runtime Error'
+        : judgeResult.timeLimitExceeded ? 'Time Limit Exceeded'
+        : judgeResult.success           ? 'Accepted'
+        : 'Wrong Answer'
+      : 'Not Run';
+
+    try {
+      const { review: result, timing } = await reviewService.reviewCode({
+        sessionId: Number(sessionId),
+        problemId: data.problem.id,
+        language: data.session.language,
+        problemStatement: data.problem.statement,
+        userCode: code,
+        executionStatus,
+        executionOutput:  judgeResult?.output    ?? '',
+        compilerErrors:   judgeResult?.errors    ?? '',
+        runtimeErrors:    judgeResult?.runtimeError ? (judgeResult.errors ?? '') : '',
+        executionTime:    judgeResult?.executionTime ?? 0,
+        selectedTestCase,
+      });
+      setReview(result);
+      setReviewTiming(timing);
+    } catch (err: any) {
+      // Map ReviewError kinds to user-facing messages
+      if (err instanceof ReviewError) {
+        const messages: Record<string, string> = {
+          unavailable:   'AI Review is unavailable.',
+          timeout:       'AI Review timed out.',
+          parse_failure: 'AI Review could not be generated.',
+        };
+        setReviewError(messages[err.errorKind] ?? 'AI Review could not be generated.');
+      } else {
+        setReviewError('AI Review is unavailable.');
+      }
+      console.error('[ReviewService]', err);
+    } finally {
+      setIsReviewing(false);
+    }
+  }, [data, sessionId, isReviewing, code, judgeResult, selectedTestCaseId, testCases]);
+
+  // -------------------------------------------------------------------------
   // Keyboard shortcuts
   // -------------------------------------------------------------------------
   useEffect(() => {
@@ -227,7 +340,7 @@ export function WorkspacePage() {
   const { problem, session } = data;
 
   // -------------------------------------------------------------------------
-  // Test case handlers
+  // Test case handlers — Competitive Mode (stdin/stdout)
   // -------------------------------------------------------------------------
   const handleAddTestCase = async () => {
     if (!data?.problem) return;
@@ -244,8 +357,25 @@ export function WorkspacePage() {
 
   const handleImportExamples = async () => {
     if (!data?.problem) return;
+    setIsImporting(true);
+    setImportProgress('Starting import...');
+    let parsed;
     try {
-      const parsed = parseProblem(data.problem.statement);
+      parsed = await parseProblem(data.problem.statement, undefined, (msg) => {
+        setImportProgress(msg);
+      });
+    } catch (error: any) {
+      showToast(`Parsing failed: ${error.message}`, 'error');
+      setIsImporting(false);
+      setImportProgress('');
+      return;
+    }
+
+    if (parsed.warnings && parsed.warnings.length > 0) {
+      showToast(`Warning: ${parsed.warnings[0]}`, 'error');
+    }
+
+    try {
       if (!parsed.examples || parsed.examples.length === 0) {
         showToast('No new examples were found in the saved problem text.', 'error');
         return;
@@ -265,6 +395,9 @@ export function WorkspacePage() {
       showToast(`Imported ${created.length} example(s)`, 'success');
     } catch {
       showToast('Could not import example test cases.', 'error');
+    } finally {
+      setIsImporting(false);
+      setImportProgress('');
     }
   };
 
@@ -293,6 +426,30 @@ export function WorkspacePage() {
     }
   };
 
+  // -------------------------------------------------------------------------
+  // Test case handlers — Interview Mode (structured JSON)
+  // -------------------------------------------------------------------------
+  const handleDeleteStructuredTestCase = async (id: number) => {
+    try {
+      await window.codexa.structuredTestCase.delete(id);
+      setStructuredTestCases(prev => {
+        const next = prev.filter(tc => tc.id !== id);
+        if (selectedTestCaseId === id) {
+          setSelectedTestCaseId(next.length > 0 ? next[0].id : null);
+        }
+        return next;
+      });
+    } catch {
+      showToast('Failed to delete test case', 'error');
+    }
+  };
+
+  const handleAddStructuredTestCase = (row: StructuredTestCaseRow) => {
+    setStructuredTestCases(prev => [...prev, row]);
+    setSelectedTestCaseId(row.id);
+    showToast('Custom test case saved!', 'success');
+  };
+
   const handleCopySolution = async () => {
     try {
       await navigator.clipboard.writeText(code);
@@ -303,7 +460,7 @@ export function WorkspacePage() {
   };
 
   const handleOpenOriginal = () => {
-    if (problem.sourceUrl) {
+    if (problem?.sourceUrl) {
       window.codexa.system.openExternal(problem.sourceUrl).catch(() => {
         showToast('Could not open the original problem.', 'error');
       });
@@ -311,8 +468,32 @@ export function WorkspacePage() {
   };
 
   const selectedTestCase = testCases.find(tc => tc.id === selectedTestCaseId);
-  const selectedInput = selectedTestCase?.input ?? '';
-  const selectedExpectedOutput = selectedTestCase?.expectedOutput ?? '';
+  let selectedInput = '';
+  let selectedExpectedOutput = '';
+
+  if (judgeResult && 'input' in judgeResult && judgeResult.input) {
+    selectedInput = judgeResult.input;
+    selectedExpectedOutput = judgeResult.expectedOutput;
+  } else if (problem?.mode === 'interview') {
+    const stc = structuredTestCases.find(tc => tc.id === selectedTestCaseId);
+    if (stc) {
+      try {
+        const inputObj = JSON.parse(stc.inputJson);
+        selectedInput = Object.entries(inputObj).map(([k, v]) => `${k}\n${JSON.stringify(v)}`).join('\n\n');
+      } catch {
+        selectedInput = stc.inputJson;
+      }
+      try {
+        const expObj = JSON.parse(stc.expectedJson);
+        selectedExpectedOutput = JSON.stringify(expObj);
+      } catch {
+        selectedExpectedOutput = stc.expectedJson;
+      }
+    }
+  } else {
+    selectedInput = selectedTestCase?.input ?? '';
+    selectedExpectedOutput = selectedTestCase?.expectedOutput ?? '';
+  }
 
   // -------------------------------------------------------------------------
   // Render
@@ -379,11 +560,17 @@ export function WorkspacePage() {
             </div>
           </Button>
 
-          <Button variant="outline" size="sm" className="h-9 px-4 gap-2 border-border/80 bg-surface hover:bg-surface-elevated">
-            <Sparkles className="w-4 h-4 text-accent" />
+          <Button
+            variant="outline" size="sm"
+            onClick={handleAIReview}
+            disabled={isReviewing}
+            className="h-9 px-4 gap-2 border-border/80 bg-surface hover:bg-surface-elevated"
+          >
+            {isReviewing
+              ? <Loader2 className="w-4 h-4 text-accent animate-spin" />
+              : <Sparkles className="w-4 h-4 text-accent" />}
             <div className="flex flex-col items-start leading-none gap-0.5">
-              <span className="text-sm font-medium">AI Review</span>
-            
+              <span className="text-sm font-medium">{isReviewing ? 'Generating…' : 'AI Review'}</span>
             </div>
           </Button>
 
@@ -478,88 +665,109 @@ export function WorkspacePage() {
                   })}
                 </TabsList>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="ghost" size="sm"
-                    className="h-7 text-xs text-secondary hover:text-primary bg-surface-elevated border border-border/50"
-                    onClick={handleImportExamples}
-                  >
-                    Import Examples
-                  </Button>
-                  <Button
-                    variant="ghost" size="sm"
-                    className="h-7 text-xs text-secondary hover:text-primary bg-surface-elevated border border-border/50"
-                    onClick={handleAddTestCase}
-                  >
-                    <Plus className="w-3.5 h-3.5 mr-1.5" /> Add Custom Test Case
-                  </Button>
-                </div>
+                {/* Only show import/add buttons for competitive mode; interview mode has its own controls */}
+                {problem.mode !== 'interview' && (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="ghost" size="sm"
+                      className="h-7 text-xs text-secondary hover:text-primary bg-surface-elevated border border-border/50"
+                      onClick={handleImportExamples}
+                      disabled={isImporting}
+                    >
+                      {isImporting ? importProgress || 'Importing...' : 'Import Examples'}
+                    </Button>
+                    <Button
+                      variant="ghost" size="sm"
+                      className="h-7 text-xs text-secondary hover:text-primary bg-surface-elevated border border-border/50"
+                      onClick={handleAddTestCase}
+                    >
+                      <Plus className="w-3.5 h-3.5 mr-1.5" /> Add Custom Test Case
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {/* Tab contents */}
               <div className="flex-1 overflow-hidden bg-background">
 
                 {/* ── Test Cases ── */}
-                <TabsContent value="testcases" className="h-full m-0 overflow-hidden flex">
-                  {/* Sidebar list */}
-                  <div className="w-48 flex flex-col border-r border-border p-2 gap-1 bg-surface/30 overflow-y-auto shrink-0">
-                    {(() => {
-                      let exIdx = 0, customIdx = 0;
-                      return testCases.map(tc => {
-                        const label = tc.isExample ? `Example ${++exIdx}` : `Custom ${++customIdx}`;
-                        return (
-                          <button
-                            key={tc.id}
-                            onClick={() => setSelectedTestCaseId(tc.id)}
-                            className={cn(
-                              'group flex items-center justify-between px-3 py-2 text-xs font-medium rounded-md text-left transition-colors',
-                              selectedTestCaseId === tc.id
-                                ? 'bg-surface-elevated text-primary border border-border/50'
-                                : 'text-secondary hover:bg-surface-elevated/50 hover:text-primary'
-                            )}
-                          >
-                            <div className="flex items-center overflow-hidden">
-                              <div className={cn('shrink-0 w-2 h-2 rounded-full mr-2.5', tc.isExample ? 'bg-success' : 'bg-muted')} />
-                              <span className="truncate">{label}</span>
-                            </div>
-                            <Trash
-                              className="shrink-0 w-3.5 h-3.5 text-muted opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity"
-                              onClick={(e) => handleDeleteTestCase(tc.id, e)}
-                            />
-                          </button>
-                        );
-                      });
-                    })()}
-                    {testCases.length === 0 && (
-                      <div className="text-xs text-muted text-center mt-4">No test cases found.</div>
-                    )}
-                  </div>
-
-                  {/* Editor area */}
-                  <div className="flex-1 flex flex-col p-4 gap-4 overflow-y-auto">
-                    {selectedTestCase ? (
-                      <>
-                        <div className="flex flex-col gap-2">
-                          <label className="text-xs font-medium text-secondary">Input</label>
-                          <TestCaseEditor
-                            value={selectedTestCase.input}
-                            onSave={(val) => handleUpdateTestCase(selectedTestCase.id, 'input', val)}
-                          />
-                        </div>
-                        <div className="flex flex-col gap-2">
-                          <label className="text-xs font-medium text-secondary">Expected Output</label>
-                          <TestCaseEditor
-                            value={selectedTestCase.expectedOutput}
-                            onSave={(val) => handleUpdateTestCase(selectedTestCase.id, 'expectedOutput', val)}
-                          />
-                        </div>
-                      </>
-                    ) : (
-                      <div className="flex h-full items-center justify-center text-xs text-muted">
-                        Select or add a test case to edit.
+                <TabsContent value="testcases" className="h-full m-0 overflow-hidden">
+                  {problem.mode === 'interview' && problem.metadata ? (
+                    // ── Interview Mode: structured test case panel ──
+                    <InterviewTestCasePanel
+                      testCases={structuredTestCases}
+                      metadata={JSON.parse(problem.metadata) as ProblemMetadata}
+                      selectedId={selectedTestCaseId}
+                      onSelect={setSelectedTestCaseId}
+                      onDelete={handleDeleteStructuredTestCase}
+                      onAdd={handleAddStructuredTestCase}
+                      showToast={showToast}
+                      problemId={problem.id}
+                    />
+                  ) : (
+                    // ── Competitive Mode: stdin/stdout editor ──
+                    <div className="flex h-full">
+                      {/* Sidebar list */}
+                      <div className="w-48 flex flex-col border-r border-border p-2 gap-1 bg-surface/30 overflow-y-auto shrink-0">
+                        {(() => {
+                          let exIdx = 0, customIdx = 0;
+                          return testCases.map(tc => {
+                            const label = tc.isExample ? `Example ${++exIdx}` : `Custom ${++customIdx}`;
+                            return (
+                              <button
+                                key={tc.id}
+                                onClick={() => setSelectedTestCaseId(tc.id)}
+                                className={cn(
+                                  'group flex items-center justify-between px-3 py-2 text-xs font-medium rounded-md text-left transition-colors',
+                                  selectedTestCaseId === tc.id
+                                    ? 'bg-surface-elevated text-primary border border-border/50'
+                                    : 'text-secondary hover:bg-surface-elevated/50 hover:text-primary'
+                                )}
+                              >
+                                <div className="flex items-center overflow-hidden">
+                                  <div className={cn('shrink-0 w-2 h-2 rounded-full mr-2.5', tc.isExample ? 'bg-success' : 'bg-muted')} />
+                                  <span className="truncate">{label}</span>
+                                </div>
+                                <Trash
+                                  className="shrink-0 w-3.5 h-3.5 text-muted opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity"
+                                  onClick={(e) => handleDeleteTestCase(tc.id, e)}
+                                />
+                              </button>
+                            );
+                          });
+                        })()}
+                        {testCases.length === 0 && (
+                          <div className="text-xs text-muted text-center mt-4">No test cases found.</div>
+                        )}
                       </div>
-                    )}
-                  </div>
+
+                      {/* Editor area */}
+                      <div className="flex-1 flex flex-col p-4 gap-4 overflow-y-auto">
+                        {selectedTestCase ? (
+                          <>
+                            <div className="flex flex-col gap-2">
+                              <label className="text-xs font-medium text-secondary">Input</label>
+                              <TestCaseEditor
+                                value={selectedTestCase.input}
+                                onSave={(val) => handleUpdateTestCase(selectedTestCase.id, 'input', val)}
+                              />
+                            </div>
+                            <div className="flex flex-col gap-2">
+                              <label className="text-xs font-medium text-secondary">Expected Output</label>
+                              <TestCaseEditor
+                                value={selectedTestCase.expectedOutput}
+                                onSave={(val) => handleUpdateTestCase(selectedTestCase.id, 'expectedOutput', val)}
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <div className="flex h-full items-center justify-center text-xs text-muted">
+                            Select or add a test case to edit.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </TabsContent>
 
                 {/* ── Output ── */}
@@ -647,32 +855,14 @@ export function WorkspacePage() {
                 </TabsContent>
 
                 {/* ── AI Review ── */}
-                <TabsContent value="ai-review" className="h-full m-0 p-5 overflow-y-auto">
-                  <div className="flex flex-col max-w-2xl h-full">
-                    <div className="flex justify-between items-center mb-6">
-                      <h3 className="text-sm font-medium text-primary">AI Review</h3>
-                      <Button variant="outline" size="sm" className="h-7 text-xs bg-surface-elevated border-border/50">New Review</Button>
-                    </div>
-                    <div className="space-y-4">
-                      <p className="text-sm text-success font-medium">Great job! 🎉</p>
-                      <p className="text-sm text-secondary leading-relaxed">
-                        Your solution is correct and optimal. You used a HashMap to store the numbers and their indices, which gives O(n) time complexity and O(n) space complexity.
-                      </p>
-                      <div className="mt-4">
-                        <h4 className="text-sm text-primary mb-2">Complexity</h4>
-                        <ul className="list-disc pl-5 text-sm text-secondary space-y-1">
-                          <li>Time: <code className="font-mono text-xs">O(n)</code></li>
-                          <li>Space: <code className="font-mono text-xs">O(n)</code></li>
-                        </ul>
-                      </div>
-                      <div className="mt-4">
-                        <h4 className="text-sm text-primary mb-2">Suggestions</h4>
-                        <ul className="list-disc pl-5 text-sm text-secondary space-y-1">
-                          <li>Consider adding null/empty array checks for better robustness.</li>
-                        </ul>
-                      </div>
-                    </div>
-                  </div>
+                <TabsContent value="ai-review" className="h-full m-0 overflow-hidden">
+                  <ReviewPanel
+                    review={review}
+                    timing={reviewTiming}
+                    isGenerating={isReviewing}
+                    error={reviewError}
+                    onRequestReview={handleAIReview}
+                  />
                 </TabsContent>
 
                 {/* ── Notes ── */}

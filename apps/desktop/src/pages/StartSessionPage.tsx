@@ -30,6 +30,8 @@ export function StartSessionPage() {
   const navigate = useNavigate();
   const [statement, setStatement] = useState('');
   const [url, setUrl] = useState('');
+  const [isParsing, setIsParsing] = useState(false);
+  const [parseProgress, setParseProgress] = useState('');
   const [toast, setToast] = useState<{message: string, type: 'success' | 'error'} | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error') => {
@@ -55,12 +57,34 @@ export function StartSessionPage() {
       return null;
     }
 
-    // Parse the pasted text to extract title, difficulty, source, and a
-    // cleaned statement.  Falls back to safe defaults on failure so data
-    // is never lost.
-    // The source URL is a reliable platform hint when copied page text omits
-    // LeetCode's branding or the numbered title.
-    const parsed = parseProblem(statement, url.trim());
+    setIsParsing(true);
+
+
+    let parsed;
+    try {
+      parsed = await parseProblem(statement, url.trim(), (msg) => {
+        setParseProgress(msg);
+      });
+    } catch (error: any) {
+      console.error(error);
+      showToast(`Parsing failed: ${error.message}`, 'error');
+      setIsParsing(false);
+      return null;
+    }
+
+    if (parsed.warnings && parsed.warnings.length > 0) {
+      // Show first warning, log the rest
+      showToast(`Warning: ${parsed.warnings[0]}`, 'error'); // using error color for visibility
+    }
+    
+    // If confidence is low, we should pause and let the user review.
+    // For now, we will show a warning toast, but continue if they click again.
+    // In a full implementation, this would show a "Review Metadata" modal.
+    if (parsed.confidence < 0.7) {
+      showToast('Low confidence parse. Review extracted metadata before proceeding.', 'error');
+      // If we had a modal, we would return here and open it.
+      // Since we don't, we will just proceed with a warning for now.
+    }
 
     try {
       // The schema allows only 'easy' | 'medium' | 'hard'.
@@ -73,18 +97,41 @@ export function StartSessionPage() {
         difficulty,
         source:     parsed.source,
         sourceUrl:  url.trim() || null,
+        mode:       parsed.mode,
+        metadata:   parsed.metadata ? JSON.stringify(parsed.metadata) : null,
       });
 
-      // Auto-create one TestCase row for every parsed example.
+      // Auto-create one row for every parsed example.
       // isExample=true marks them as platform-provided (not user-created).
-      const exampleResults = await Promise.allSettled(parsed.examples.map((example) =>
-        window.codexa.testCase.create({
+      //
+      // Interview Mode: examples MUST be stored as structuredTestCase rows
+      // (JSON-keyed inputs + JSON expected value) so the judge can call the
+      // method directly.  If an example is missing structuredInput (AI parsing
+      // failed), skip it rather than silently storing it in the plain testCase
+      // table where the interview judge will never find it.
+      //
+      // Competitive Mode: examples are stored as plain testCase rows (stdin/stdout).
+      const exampleResults = await Promise.allSettled(parsed.examples.map((example) => {
+        if (parsed.mode === 'interview') {
+          // Only store examples that have been fully structured by the parser.
+          if (!example.structuredInput || example.structuredExpected === undefined) {
+            return Promise.reject(new Error('Example could not be structured (AI parsing incomplete)'));
+          }
+          return window.codexa.structuredTestCase.create({
+            problemId:    problem.id,
+            inputJson:    JSON.stringify(example.structuredInput),
+            expectedJson: JSON.stringify(example.structuredExpected),
+            isExample:    true,
+          });
+        }
+        // Competitive mode: plain stdin/stdout row.
+        return window.codexa.testCase.create({
           problemId:      problem.id,
           input:          example.input,
           expectedOutput: example.expectedOutput,
           isExample:      true,
-        })
-      ));
+        });
+      }));
       const failedExamples = exampleResults.filter((result) => result.status === 'rejected').length;
       if (failedExamples > 0) {
         showToast(`${failedExamples} example test case${failedExamples === 1 ? '' : 's'} could not be imported.`, 'error');
@@ -95,6 +142,9 @@ export function StartSessionPage() {
       console.error(error);
       showToast('Failed to save problem.', 'error');
       return null;
+    } finally {
+      setIsParsing(false);
+      setParseProgress('');
     }
   };
 
@@ -135,8 +185,8 @@ export function StartSessionPage() {
           Back
         </Button>
         <PageHeader 
-          title="Start Offline Session" 
-          description="Create a new offline coding session by pasting the problem details."
+          title="Import Problem" 
+          description="Paste the problem details to begin an interview or competitive session."
         />
       </div>
 
@@ -153,7 +203,7 @@ export function StartSessionPage() {
           <div className="flex items-start gap-2 mt-2 p-3 bg-surface-elevated rounded-md border border-border">
             <Lightbulb className="w-4 h-4 text-warning mt-0.5 shrink-0" />
             <p className="text-xs text-secondary">
-              <strong className="text-primary">Tip:</strong> Open the problem page in your browser, press <kbd className="bg-surface px-1 py-0.5 rounded text-primary">Ctrl + A</kbd> to select all, <kbd className="bg-surface px-1 py-0.5 rounded text-primary">Ctrl + C</kbd> to copy, and paste it here.
+              <strong className="text-primary">Tip:</strong> Paste the problem statement with proper indentation for a better experience.
             </p>
           </div>
         </div>
@@ -162,18 +212,19 @@ export function StartSessionPage() {
           <label className="text-sm font-medium text-primary">Source URL <span className="text-muted font-normal">(Optional)</span></label>
           <Input 
             placeholder="https://leetcode.com/problems/two-sum/" 
-            className="font-mono text-sm"
+            className="font-mono text-sm opacity-50"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
         </div>
 
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
-          <Button variant="outline" onClick={handleSaveForLater}>
+          {isParsing && <div className="text-sm text-secondary animate-pulse mr-auto font-mono">{parseProgress}</div>}
+          <Button variant="outline" onClick={handleSaveForLater} disabled={isParsing}>
             Save for Later
           </Button>
-          <Button onClick={handleStartSession}>
-            Start Offline Session
+          <Button onClick={handleStartSession} disabled={isParsing}>
+            {isParsing ? 'Parsing...' : 'Start Session'}
           </Button>
         </div>
       </div>

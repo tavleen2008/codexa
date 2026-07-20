@@ -14,7 +14,8 @@ contextBridge.exposeInMainWorld('codexa', {
   session: {
     create: (problemId: number, language: string) => ipcRenderer.invoke('session:create', problemId, language),
     getRecent: (limit: number) => ipcRenderer.invoke('session:getRecent', limit),
-    getOrCreate: (problemId: number, language: string) => ipcRenderer.invoke('session:getOrCreate', problemId, language)
+    getOrCreate: (problemId: number, language: string) => ipcRenderer.invoke('session:getOrCreate', problemId, language),
+    getStarterCode: (sessionId: number) => ipcRenderer.invoke('session:getStarterCode', sessionId),
   },
   workspace: {
     open: (sessionId: number) => ipcRenderer.invoke('workspace:open', sessionId)
@@ -36,6 +37,17 @@ contextBridge.exposeInMainWorld('codexa', {
     getAll: (problemId: number) => ipcRenderer.invoke('testCase:getAll', problemId),
     update: (id: number, input: any) => ipcRenderer.invoke('testCase:update', id, input),
     delete: (id: number) => ipcRenderer.invoke('testCase:delete', id)
+  },
+  structuredTestCase: {
+    create: (input: any) => ipcRenderer.invoke('structuredTestCase:create', input),
+    getAll: (problemId: number) => ipcRenderer.invoke('structuredTestCase:getAll', problemId),
+    get: (id: number) => ipcRenderer.invoke('structuredTestCase:get', id),
+    update: (id: number, input: any) => ipcRenderer.invoke('structuredTestCase:update', id, input),
+    delete: (id: number) => ipcRenderer.invoke('structuredTestCase:delete', id),
+  },
+  parserCache: {
+    get: (hash: string) => ipcRenderer.invoke('parserCache:get', hash),
+    set: (input: any) => ipcRenderer.invoke('parserCache:set', input)
   },
   system: {
     openExternal: (url: string) => ipcRenderer.invoke('system:openExternal', url)

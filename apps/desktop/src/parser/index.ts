@@ -1,26 +1,52 @@
 /**
- * index.ts — Problem parser entry point for the Codexa parser module.
- *
- * Detects the source platform from pasted text, delegates to the
- * appropriate platform parser, and guarantees a safe fallback if
- * detection or parsing fails.
- *
- * Add new platforms by:
- *   1. Creating src/parser/platforms/<platform>.parser.ts
- *   2. Adding an import and a case to the switch below.
- *   No other files need to change.
+ * index.ts — Entry point for problem parsing.
  *
  * This module is renderer-safe: no Node.js APIs, no SQLite imports.
  */
 
-import type { ParsedProblem, Platform } from './types.js';
+import type { ParsedProblem, Platform, ParsedExample, Difficulty, ExecutionMode, ProblemMetadata } from './types.js';
+import { parseWithAI } from './AIParserService.js';
 import { parseLeetCode } from './platforms/leetcode.parser.js';
 
 // Re-export types so callers only need one import.
-export type { ParsedProblem, ParsedExample, Difficulty, Platform } from './types.js';
+export type {
+  ParsedProblem,
+  Platform,
+  ParsedExample,
+  Difficulty,
+  ExecutionMode,
+  ProblemMetadata,
+};
+
+/**
+ * Parses raw copied text from a coding problem page into a standardized ParsedProblem.
+ * 
+ * V2 Parser Architecture:
+ * The parser uses an AI-first pipeline to extract and normalize the problem.
+ * The old regex parser is preserved in the codebase for reference during migration,
+ * but no longer actively participates in problem extraction.
+ * 
+ * @param rawText    The raw pasted text from the user.
+ * @param sourceHint Optional URL or identifier to hint at the platform.
+ * @returns          A Promise that resolves to the standardized ParsedProblem.
+ */
+export async function parseProblem(rawText: string, sourceHint?: string, onProgress?: (msg: string) => void): Promise<ParsedProblem> {
+  if (!rawText || !rawText.trim()) {
+    return makeFallback(rawText ?? '');
+  }
+
+  try {
+    const aiParsed = await parseWithAI(rawText, sourceHint, onProgress);
+    return aiParsed;
+  } catch (error: any) {
+    // Unlike V1, V2 throws parsing errors up to the UI if the AI fails completely.
+    // The UI must handle this gracefully and show an error to the user.
+    throw error;
+  }
+}
 
 // ---------------------------------------------------------------------------
-// Safe fallback
+// Fallbacks and Utilities
 // ---------------------------------------------------------------------------
 
 function makeFallback(rawText: string): ParsedProblem {
@@ -31,73 +57,28 @@ function makeFallback(rawText: string): ParsedProblem {
     statement: rawText,
     constraints: [],
     examples: [],
+    mode: 'competitive',
+    confidence: 0.0,
+    parserVersion: 'v2',
+    warnings: [],
   };
 }
 
-// ---------------------------------------------------------------------------
-// Platform detection
-// ---------------------------------------------------------------------------
+/**
+ * Determines the source platform by searching for known branding in the text or URL.
+ */
+export function detectPlatform(rawText: string, url = ''): Platform {
+  const lowerUrl = url.toLowerCase();
+  if (lowerUrl.includes('leetcode.com')) return 'LeetCode';
+  if (lowerUrl.includes('geeksforgeeks.org')) return 'GeeksForGeeks';
+  if (lowerUrl.includes('codeforces.com')) return 'Codeforces';
+  if (lowerUrl.includes('atcoder.jp')) return 'AtCoder';
 
-function detectPlatform(rawText: string, sourceHint?: string): Platform {
-  const head = rawText.slice(0, 2000).toLowerCase();
-  const hint = sourceHint?.toLowerCase() ?? '';
-
-  if (head.includes('leetcode') || hint.includes('leetcode.com')) return 'LeetCode';
-  if (head.includes('geeksforgeeks') || hint.includes('geeksforgeeks.org') || / gfg /i.test(head)) return 'GeeksForGeeks';
-  if (head.includes('codeforces') || hint.includes('codeforces.com')) return 'Codeforces';
-  if (head.includes('atcoder') || hint.includes('atcoder.jp')) return 'AtCoder';
-
-  // LeetCode secondary fingerprint: numbered problem title near top
-  if (/^\d{1,4}\.\s+\S/m.test(rawText.slice(0, 800))) return 'LeetCode';
-
-  // LeetCode tertiary fingerprint: typical Example structure
-  if (/Example 1:[\s\S]{0,100}Input:/i.test(head)) return 'LeetCode';
-
-  // Codeforces secondary fingerprint: time + memory limits
-  if (/time limit/i.test(head) && /memory limit/i.test(head)) return 'Codeforces';
+  const lowerText = rawText.toLowerCase().slice(0, 1000);
+  if (lowerText.includes('leetcode')) return 'LeetCode';
+  if (lowerText.includes('geeksforgeeks')) return 'GeeksForGeeks';
+  if (lowerText.includes('codeforces')) return 'Codeforces';
+  if (lowerText.includes('atcoder')) return 'AtCoder';
 
   return 'Custom';
-}
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/**
- * Parse a raw string pasted from a coding-platform problem page.
- *
- * @param rawText - The complete text pasted by the user.
- * @returns A ParsedProblem with title, difficulty, source, statement,
- *          constraints, and examples. Never throws — on any failure the
- *          fallback values are returned and the full raw text is preserved.
- */
-export function parseProblem(rawText: string, sourceHint?: string): ParsedProblem {
-  if (!rawText || !rawText.trim()) {
-    return makeFallback(rawText ?? '');
-  }
-
-  const platform = detectPlatform(rawText, sourceHint);
-
-  try {
-    switch (platform) {
-      case 'LeetCode':
-        return parseLeetCode(rawText);
-
-      // Future platforms — add cases here without changing any other file.
-      case 'GeeksForGeeks':
-      case 'Codeforces':
-      case 'AtCoder':
-      case 'Custom':
-      default:
-        // For unsupported platforms, return a best-effort fallback that still
-        // preserves the full statement so the user never loses data.
-        return {
-          ...makeFallback(rawText),
-          source: platform,
-        };
-    }
-  } catch {
-    // Parsing threw unexpectedly — preserve all data with safe defaults.
-    return makeFallback(rawText);
-  }
 }

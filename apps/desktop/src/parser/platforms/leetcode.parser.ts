@@ -1,14 +1,22 @@
 /**
  * leetcode.parser.ts — LeetCode-specific problem parser.
  *
- * Extracts title, difficulty, statement, constraints, and examples from a
- * raw text paste of a LeetCode problem page.
+ * Extracts title, difficulty, statement, constraints, examples, and — for
+ * Interview Mode — the method signature metadata (class, method, return type,
+ * parameters) from a raw text paste of a LeetCode problem page.
  *
  * Uses regex and plain string processing only — no AI, no network requests.
  * This module is renderer-safe (no Node.js APIs).
  */
 
-import type { Difficulty, ParsedExample, ParsedProblem } from '../types.js';
+import type {
+  Difficulty,
+  ParsedExample,
+  ParsedProblem,
+  ProblemMetadata,
+  ProblemParameter,
+  StructuredTestCase,
+} from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -389,6 +397,225 @@ function normalizeValue(raw: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Metadata extraction — method signature
+// ---------------------------------------------------------------------------
+
+/**
+ * Known Java primitive and common types that LeetCode uses.
+ * This list is used to validate that a detected token looks like a real type.
+ */
+const KNOWN_JAVA_TYPES = new Set([
+  'int', 'long', 'double', 'float', 'boolean', 'char', 'byte', 'short',
+  'String', 'void',
+  'int[]', 'long[]', 'double[]', 'char[]', 'String[]', 'boolean[]',
+  'int[][]', 'char[][]', 'String[][]',
+  'List', 'ArrayList', 'TreeNode', 'ListNode', 'Interval',
+]);
+
+function looksLikeJavaType(t: string): boolean {
+  const base = t.replace(/\[\]/g, '').replace(/<.*>/, '').trim();
+  return KNOWN_JAVA_TYPES.has(base) || KNOWN_JAVA_TYPES.has(t);
+}
+
+/**
+ * Parse a Java parameter list string such as:
+ *   "int[] nums1, int[] nums2"
+ *   "int n, int k, List<Integer> arr"
+ * Returns an ordered array of {type, name} objects.
+ */
+function parseJavaParams(paramsStr: string): ProblemParameter[] {
+  if (!paramsStr.trim()) return [];
+
+  const params: ProblemParameter[] = [];
+  // Split on top-level commas (not inside angle brackets)
+  const tokens: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of paramsStr) {
+    if (ch === '<') depth++;
+    else if (ch === '>') depth--;
+    if (ch === ',' && depth === 0) {
+      tokens.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) tokens.push(current.trim());
+
+  for (const token of tokens) {
+    // Each token should be "Type name" or "Type[] name" or "List<T> name"
+    // Split on last whitespace
+    const lastSpace = token.lastIndexOf(' ');
+    if (lastSpace === -1) continue;
+    const type = token.slice(0, lastSpace).trim();
+    const name = token.slice(lastSpace + 1).trim();
+    if (type && name && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
+      params.push({ type, name });
+    }
+  }
+  return params;
+}
+
+/**
+ * Extract the method signature from a LeetCode problem paste.
+ *
+ * LeetCode Java stubs appear in a code block like:
+ *   class Solution {
+ *       public double findMedianSortedArrays(int[] nums1, int[] nums2) {
+ *       }
+ *   }
+ *
+ * Strategy:
+ *   1. Find a line matching `public [static] <ReturnType> <methodName>(`
+ *   2. Parse out return type, method name, parameters.
+ *
+ * Returns undefined if the signature cannot be reliably extracted.
+ *
+ * Future Enhancement: A future AI Engine module may optionally enhance
+ * extraction for complex or unstructured problem statements without changing
+ * the judge architecture.
+ */
+export function parseLeetCodeMetadata(rawText: string): ProblemMetadata | undefined {
+  try {
+    // Match: public [static] ReturnType methodName(params...)
+    // ReturnType can be: int, int[], List<Integer>, etc.
+    const sigRe =
+      /public\s+(static\s+)?((?:[A-Za-z_][\w<>\[\],\s]*?))\s+([a-z][a-zA-Z0-9_]*)\s*\(([^)]*)\)\s*\{/g;
+
+    let best: ProblemMetadata | undefined;
+    let m: RegExpExecArray | null;
+
+    while ((m = sigRe.exec(rawText)) !== null) {
+      const isStatic = Boolean(m[1]);
+      const returnType = m[2].trim();
+      const methodName = m[3].trim();
+      const paramsStr = m[4].trim();
+
+      // Skip constructors and non-method patterns
+      if (!methodName || methodName[0] === methodName[0].toUpperCase()) continue;
+      // Skip main()
+      if (methodName === 'main') continue;
+      // Validate return type
+      if (!looksLikeJavaType(returnType.replace(/\s/g, ''))) continue;
+
+      const parameters = parseJavaParams(paramsStr);
+
+      best = {
+        className: 'Solution',
+        methodName,
+        returnType,
+        parameters,
+        isStatic,
+      };
+      // Take the first valid match — it's usually the one in the stub block
+      break;
+    }
+
+    return best;
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Structured example conversion
+// ---------------------------------------------------------------------------
+
+/**
+ * Attempt to convert a raw LeetCode input string (variable assignments) into
+ * a typed JSON object keyed by parameter name.
+ *
+ * Only supports simple types: numbers, booleans, strings, 1D/2D arrays.
+ * Returns undefined for complex types (TreeNode, nested objects, etc.).
+ */
+function tryParseJsonValue(raw: string): unknown | undefined {
+  const t = raw.trim();
+
+  // Number
+  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
+  // Boolean
+  if (t === 'true') return true;
+  if (t === 'false') return false;
+  // Quoted string
+  if (t.startsWith('"') && t.endsWith('"')) return t.slice(1, -1);
+  if (t.startsWith("'") && t.endsWith("'") && t.length >= 3) return t.slice(1, -1);
+  // null
+  if (t === 'null') return null;
+
+  // 1D array: [1,2,3] or ["a","b"]
+  if (t.startsWith('[') && t.endsWith(']')) {
+    // 2D array: [[1,2],[3,4]]
+    if (/^\[\s*\[/.test(t)) {
+      try {
+        const parsed = JSON.parse(t.replace(/'/g, '"'));
+        if (Array.isArray(parsed)) return parsed;
+      } catch { /* fall through */ }
+      return undefined;
+    }
+    try {
+      const parsed = JSON.parse(t.replace(/'/g, '"'));
+      if (Array.isArray(parsed)) return parsed;
+    } catch { /* fall through */ }
+    return undefined;
+  }
+
+  return undefined;
+}
+
+/**
+ * Try to convert a parsed example's raw input/output into a StructuredTestCase.
+ * Returns undefined if any value cannot be reliably parsed.
+ */
+function tryStructureExample(
+  rawInput: string,
+  rawOutput: string,
+  params: ProblemParameter[],
+): StructuredTestCase | undefined {
+  // Build a combined single line from the raw input block
+  const oneLine = rawInput
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .join(' ');
+
+  // Extract all identifier = value assignments
+  const assignRe = /([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*/g;
+  const positions: Array<{ start: number; nameEnd: number; name: string }> = [];
+  let am: RegExpExecArray | null;
+  while ((am = assignRe.exec(oneLine)) !== null) {
+    positions.push({ start: am.index, nameEnd: am.index + am[0].length, name: am[1] });
+  }
+  if (positions.length === 0) return undefined;
+
+  // Extract raw value strings
+  const valueMap: Record<string, string> = {};
+  for (let i = 0; i < positions.length; i++) {
+    const { nameEnd, name } = positions[i];
+    let end = i + 1 < positions.length ? positions[i + 1].start : oneLine.length;
+    // Trim trailing separator (comma + spaces)
+    let j = end - 1;
+    while (j >= nameEnd && (oneLine[j] === ',' || oneLine[j] === ' ')) j--;
+    valueMap[name] = oneLine.slice(nameEnd, j + 1).trim();
+  }
+
+  // Validate that all declared params are present and parse their values
+  const inputObj: Record<string, unknown> = {};
+  for (const param of params) {
+    if (!(param.name in valueMap)) return undefined;
+    const parsed = tryParseJsonValue(valueMap[param.name]);
+    if (parsed === undefined) return undefined;
+    inputObj[param.name] = parsed;
+  }
+
+  // Parse the expected output
+  const expected = tryParseJsonValue(rawOutput.trim());
+  if (expected === undefined) return undefined;
+
+  return { input: inputObj, expected };
+}
+
+// ---------------------------------------------------------------------------
 // Main LeetCode parser
 // ---------------------------------------------------------------------------
 
@@ -398,12 +625,23 @@ function normalizeValue(raw: string): string | null {
  */
 export function parseLeetCode(rawText: string): ParsedProblem {
   const allLines = toLines(rawText);
+  const rawExamples = parseLeetCodeExamples(rawText);
+  const metadata = parseLeetCodeMetadata(rawText);
+
+  // V1 structured examples are no longer supported in V2 schema
+  const examples: ParsedExample[] = rawExamples;
+
   return {
     title: parseLeetCodeTitle(allLines),
     difficulty: parseLeetCodeDifficulty(allLines),
     source: 'LeetCode',
     statement: parseLeetCodeStatement(rawText),
     constraints: parseLeetCodeConstraints(rawText),
-    examples: parseLeetCodeExamples(rawText),
+    examples,
+    mode: 'interview',
+    metadata,
+    confidence: 0,
+    parserVersion: 'v1',
+    warnings: [],
   };
 }

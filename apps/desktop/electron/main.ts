@@ -11,7 +11,7 @@ import {
   getFavoriteProblems,
   setProblemFavorite
 } from '../src/services/problem.service.js';
-import { createSession, getOrCreateSession, getRecentSessions } from '../src/services/session.service.js';
+import { createSession, getOrCreateSession, getRecentSessions, getSessionStarterCode } from '../src/services/session.service.js';
 import { getWorkspace } from '../src/services/workspace.service.js';
 import { getSolution, saveSolution } from '../src/services/solution.service.js';
 import { getNote, saveNote } from '../src/services/notes.service.js';
@@ -22,6 +22,14 @@ import {
   getTestCases,
   updateTestCase
 } from '../src/services/testCase.service.js';
+import {
+  createStructuredTestCase,
+  getStructuredTestCases,
+  getStructuredTestCase,
+  updateStructuredTestCase,
+  deleteStructuredTestCase
+} from '../src/services/structuredTestCase.service.js';
+import { getParserCache, setParserCache } from '../src/services/parserCache.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -96,18 +104,30 @@ app.whenReady().then(() => {
   ipcMain.handle('session:create', (_, problemId, language) => createSession(problemId, language));
   ipcMain.handle('session:getRecent', (_, limit) => getRecentSessions(limit));
   ipcMain.handle('session:getOrCreate', (_, problemId, language) => getOrCreateSession(problemId, language));
+  ipcMain.handle('session:getStarterCode', (_, sessionId) => getSessionStarterCode(sessionId));
   ipcMain.handle('workspace:open', (_, sessionId) => getWorkspace(sessionId));
 
   ipcMain.handle('solution:get', (_, sessionId) => getSolution(sessionId));
   ipcMain.handle('solution:save', (_, sessionId, code) => saveSolution(sessionId, code));
   ipcMain.handle('notes:get', (_, sessionId) => getNote(sessionId));
   ipcMain.handle('notes:save', (_, sessionId, content) => saveNote(sessionId, content));
+
   ipcMain.handle('judge:run', (_, sessionId, testCaseId) => runJava(sessionId, testCaseId));
   ipcMain.handle('judge:runAll', (_, sessionId) => runJavaAll(sessionId));
+
   ipcMain.handle('testCase:create', (_, input) => createTestCase(input));
   ipcMain.handle('testCase:getAll', (_, problemId) => getTestCases(problemId));
   ipcMain.handle('testCase:update', (_, id, input) => updateTestCase(id, input));
   ipcMain.handle('testCase:delete', (_, id) => deleteTestCase(id));
+
+  ipcMain.handle('structuredTestCase:create', (_, input) => createStructuredTestCase(input));
+  ipcMain.handle('structuredTestCase:getAll', (_, problemId) => getStructuredTestCases(problemId));
+  ipcMain.handle('structuredTestCase:get', (_, id) => getStructuredTestCase(id));
+  ipcMain.handle('structuredTestCase:update', (_, id, input) => updateStructuredTestCase(id, input));
+  ipcMain.handle('structuredTestCase:delete', (_, id) => deleteStructuredTestCase(id));
+
+  ipcMain.handle('parserCache:get', (_, hash) => getParserCache(hash));
+  ipcMain.handle('parserCache:set', (_, input) => setParserCache(input));
 
   // Apply any pending database migrations before opening the window.
   // This is synchronous and fast on subsequent launches (journal skips applied migrations).

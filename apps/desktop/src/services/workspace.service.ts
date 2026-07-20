@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../database/db.js';
 import { sessions, problems, solutions, notes, testCases } from '../database/schema.js';
-import type { Session, Problem, Solution, Note, TestCase } from '../database/schema.js';
+import type { Session, Problem, Solution, Note, TestCase, StructuredTestCaseRow } from '../database/schema.js';
+import { getStructuredTestCases } from './structuredTestCase.service.js';
 
 export interface WorkspaceData {
   session: Session;
@@ -9,6 +10,8 @@ export interface WorkspaceData {
   solution: Solution | null;
   notes: Note | null;
   testCases: TestCase[];
+  /** Populated for interview mode problems; empty array otherwise. */
+  structuredTestCases: StructuredTestCaseRow[];
 }
 
 export function getWorkspace(sessionId: number): WorkspaceData | undefined {
@@ -54,11 +57,17 @@ export function getWorkspace(sessionId: number): WorkspaceData | undefined {
     .where(eq(testCases.problemId, session.problemId))
     .all();
 
+  const structuredTestCasesData: StructuredTestCaseRow[] =
+    problem.mode === 'interview'
+      ? getStructuredTestCases(problem.id)
+      : [];
+
   return {
     session: openedSession,
     problem,
     solution,
     notes: note,
     testCases: testCasesData,
+    structuredTestCases: structuredTestCasesData,
   };
 }

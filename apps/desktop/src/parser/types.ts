@@ -14,24 +14,76 @@ export type Difficulty = 'easy' | 'medium' | 'hard' | 'unknown';
 // ---------------------------------------------------------------------------
 // Platform
 // ---------------------------------------------------------------------------
-export type Platform =
-  | 'LeetCode'
-  | 'GeeksForGeeks'
-  | 'Codeforces'
-  | 'AtCoder'
-  | 'Custom';
+export type Platform = string;
+
+// ---------------------------------------------------------------------------
+// Execution Mode
+// ---------------------------------------------------------------------------
+// 'interview' — LeetCode-style: user only implements the method; judge
+//               generates a Runner.java driver automatically.
+// 'competitive' — Traditional stdin/stdout mode (Scanner / BufferedReader).
+export type ExecutionMode = 'interview' | 'competitive';
+
+// ---------------------------------------------------------------------------
+// ProblemParameter — a single parameter in the method signature
+// ---------------------------------------------------------------------------
+export interface ProblemParameter {
+  /** Java type string, e.g. "int[]", "List<Integer>", "TreeNode" */
+  type: string;
+  /** Parameter name as it appears in the signature, e.g. "nums1" */
+  name: string;
+}
+
+// ---------------------------------------------------------------------------
+// ProblemMetadata — structured description of the solution method
+// ---------------------------------------------------------------------------
+// Populated by the parser for Interview Mode problems. The judge uses this
+// to generate Runner.java and the editor uses it to generate starter code.
+export interface ProblemMetadata {
+  /** Always "Solution" for LeetCode-style problems */
+  className: string;
+  /** Method name, e.g. "findMedianSortedArrays" */
+  methodName: string;
+  /** Java return type, e.g. "double", "int[]", "List<Integer>" */
+  returnType: string;
+  /** Ordered list of parameters */
+  parameters: ProblemParameter[];
+  /** Whether the method is static (LeetCode Java signatures are always static) */
+  isStatic: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// StructuredTestCase — typed JSON test case for Interview Mode
+// ---------------------------------------------------------------------------
+// Instead of plain-text stdin, Interview Mode stores inputs as a JSON object
+// keyed by parameter name, and expected output as a JSON-serialized value.
+//
+// Example for findMedianSortedArrays(int[] nums1, int[] nums2):
+//   input:  { "nums1": [1, 2], "nums2": [3, 4] }
+//   expected: 2.5
+export interface StructuredTestCase {
+  /** Map of parameter name → JSON-serializable value */
+  input: Record<string, unknown>;
+  /** Expected return value as a JSON-serializable value */
+  expected: unknown;
+}
 
 // ---------------------------------------------------------------------------
 // ParsedExample
 // ---------------------------------------------------------------------------
-// A single parsed input/output block from the problem statement.
 export interface ParsedExample {
-  /** The raw input string exactly as it appears after "Input:" */
+  /** The CP-style stdin input string */
   input: string;
-  /** The raw output string exactly as it appears after "Output:" */
+  /** The expected return value or output string */
   expectedOutput: string;
-  /** Optional explanation text that follows "Explanation:" */
+  /** Optional explanation text */
   explanation?: string;
+  /** Optional stdout representation of the expected output */
+  stdout?: string;
+  /** Semantic JSON parsed input for Interview mode */
+  structuredInput?: Record<string, unknown>;
+  /** Semantic JSON expected output for Interview mode */
+  structuredExpected?: unknown;
 }
 
 // ---------------------------------------------------------------------------
@@ -54,4 +106,30 @@ export interface ParsedProblem {
    * Empty array if no examples could be extracted.
    */
   examples: ParsedExample[];
+  /**
+   * Execution mode for this problem.
+   * 'interview' for LeetCode-style problems (method-only, no Scanner).
+   * 'competitive' for Codeforces/AtCoder (stdin/stdout).
+   * Defaults to 'interview' for LeetCode, 'competitive' for others.
+   */
+  mode: ExecutionMode;
+  /**
+   * Structured method signature metadata, populated for Interview Mode.
+   * Undefined if extraction fails or mode is 'competitive'.
+   */
+  metadata?: ProblemMetadata;
+  /**
+   * Confidence score from 0.0 to 1.0 indicating how confident the parser was.
+   * If confidence is low (< 0.7), the UI should prompt the user for review.
+   */
+  confidence: number;
+  /**
+   * Identifies the parser engine and schema version used.
+   */
+  parserVersion: 'v1' | 'v2' | 'v3';
+  /**
+   * Non-fatal warnings generated during parsing (e.g. malformed examples skipped during partial recovery).
+   */
+  warnings: string[];
 }
+

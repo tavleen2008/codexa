@@ -2,6 +2,8 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../database/db.js';
 import { problems, sessions } from '../database/schema.js';
 import type { Session } from '../database/schema.js';
+import type { ProblemMetadata } from '../parser/types.js';
+import { generateJavaStarterCode } from './judge/DriverGenerator.js';
 
 export interface RecentSession {
   sessionId: number;
@@ -73,4 +75,22 @@ export function getOrCreateSession(problemId: number, language: string): Session
     .all();
 
   return updated;
+}
+
+/**
+ * Returns Java starter code for an interview mode session.
+ * Returns null for competitive mode problems.
+ *
+ * The caller (StartSessionPage / WorkspacePage) should pre-populate the
+ * editor with this code if no solution has been saved yet.
+ */
+export function getSessionStarterCode(sessionId: number): string | null {
+  const session = db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+  if (!session) return null;
+
+  const problem = db.select().from(problems).where(eq(problems.id, session.problemId)).get();
+  if (!problem || problem.mode !== 'interview' || !problem.metadata) return null;
+
+  const metadata: ProblemMetadata = JSON.parse(problem.metadata);
+  return generateJavaStarterCode(metadata);
 }

@@ -52,6 +52,17 @@ const MIGRATIONS_PATH = app.isPackaged
 // skipped via the journal.
 export function runMigrations(): void {
   console.log(`[db] Running migrations from: ${MIGRATIONS_PATH}`);
-  migrate(db, { migrationsFolder: MIGRATIONS_PATH });
-  console.log('[db] Migrations complete.');
+  try {
+    migrate(db, { migrationsFolder: MIGRATIONS_PATH });
+    console.log('[db] Migrations complete.');
+  } catch (err: any) {
+    console.error('[db] Migration Failed!');
+    console.error('[db] Error message:', err.message);
+    if (err.cause) {
+      console.error('[db] Underlying cause:', err.cause);
+    }
+    console.error('[db] Full error object:');
+    console.dir(err, { depth: null });
+    throw err;
+  }
 }

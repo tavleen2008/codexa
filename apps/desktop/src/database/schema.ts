@@ -47,6 +47,21 @@ export const problems = sqliteTable('problems', {
   /** User-managed bookmark shown in the Favorites library tab. */
   isFavorite: integer('is_favorite', { mode: 'boolean' }).notNull().default(false),
 
+  /**
+   * Execution mode: 'interview' (LeetCode-style, method-only) or
+   * 'competitive' (traditional Scanner / stdin-stdout).
+   * Defaults to 'interview' for LeetCode problems.
+   */
+  mode: text('mode', { enum: ['interview', 'competitive'] })
+    .notNull()
+    .default('interview'),
+
+  /**
+   * JSON-encoded ProblemMetadata (method name, return type, parameters).
+   * Only populated for Interview Mode problems. NULL for competitive mode.
+   */
+  metadata: text('metadata'),
+
   /** Unix timestamp (seconds) when the problem was first imported. */
   createdAt: integer('created_at', { mode: 'timestamp' })
     .notNull()
@@ -157,6 +172,63 @@ export const testCases = sqliteTable('test_cases', {
 });
 
 // ---------------------------------------------------------------------------
+// structured_test_cases
+// ---------------------------------------------------------------------------
+// Interview Mode stores test case inputs as typed JSON rather than plain-text
+// stdin strings. Each row holds the JSON-encoded input object (keyed by
+// parameter name) and the JSON-encoded expected return value.
+// ---------------------------------------------------------------------------
+export const structuredTestCases = sqliteTable('structured_test_cases', {
+  /** Auto-incrementing primary key. */
+  id: integer('id').primaryKey({ autoIncrement: true }),
+
+  /** Foreign key → problems.id. */
+  problemId: integer('problem_id')
+    .notNull()
+    .references(() => problems.id, { onDelete: 'cascade' }),
+
+  /**
+   * JSON-encoded input object, e.g. {"nums1":[1,2],"nums2":[3,4]}.
+   * Keys match ProblemMetadata.parameters[].name.
+   */
+  inputJson: text('input_json').notNull().default('{}'),
+
+  /**
+   * JSON-encoded expected return value, e.g. 2.5 or [0,1].
+   */
+  expectedJson: text('expected_json').notNull().default('null'),
+
+  /** Whether this row was auto-imported from a parsed problem example. */
+  isExample: integer('is_example', { mode: 'boolean' }).notNull().default(false),
+
+  /** Unix timestamp when the structured test case was created. */
+  createdAt: integer('created_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// ---------------------------------------------------------------------------
+// parser_cache
+// ---------------------------------------------------------------------------
+// Caches AI Parser results to avoid expensive redundant LLM calls.
+// ---------------------------------------------------------------------------
+export const parserCache = sqliteTable('parser_cache', {
+  /** djb2 hash of (cleanedProblemText + parserVersion). Used as L2 cache key. */
+  hash: text('hash').primaryKey(),
+
+  /** Version of the parser that produced this result (e.g. 'v3'). */
+  parserVersion: text('parser_version').notNull(),
+
+  /** JSON-encoded string of the ParsedProblem. */
+  parsedJson: text('parsed_json').notNull(),
+
+  /** Unix timestamp when the cache entry was created. */
+  createdAt: integer('created_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// ---------------------------------------------------------------------------
 // Inferred TypeScript types
 // ---------------------------------------------------------------------------
 // These types are derived directly from the schema so they stay in sync
@@ -176,3 +248,9 @@ export type NewNote = typeof notes.$inferInsert;
 
 export type TestCase = typeof testCases.$inferSelect;
 export type NewTestCase = typeof testCases.$inferInsert;
+
+export type StructuredTestCaseRow = typeof structuredTestCases.$inferSelect;
+export type NewStructuredTestCase = typeof structuredTestCases.$inferInsert;
+
+export type ParserCacheRow = typeof parserCache.$inferSelect;
+export type NewParserCache = typeof parserCache.$inferInsert;

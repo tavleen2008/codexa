@@ -57,9 +57,14 @@ export function LibraryPage({ favoritesOnly = false }: { favoritesOnly?: boolean
   return (
     <div className="flex flex-col h-full p-6">
       <PageHeader title={favoritesOnly ? 'Favorites' : 'Library'}>
-        <Button onClick={() => navigate('/session/new')}>
-          + Start Offline Session
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => navigate('/session/new')}>
+            Import Problem
+          </Button>
+          <Button onClick={() => navigate('/session/new')}>
+            Start Offline Session
+          </Button>
+        </div>
       </PageHeader>
 
       <div className="flex items-center gap-4 mb-6">

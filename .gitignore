@@ -21,6 +21,16 @@ release/
 .DS_Store
 Thumbs.db
 
+# Models and Large Files
+models/
+*.gguf
+*.bin
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
 # Editor
 .vscode/
 .idea/
