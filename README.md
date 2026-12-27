@@ -1,201 +1,129 @@
 # Codexa
 
-> **Practice Anywhere. Submit Later.**
+An offline-first desktop workspace for practising coding interview problems. Paste a problem, solve it in Java, run it against test cases on your own machine, and submit on the original platform later.
 
-Codexa is an **offline-first coding practice workspace** that allows developers to continue solving coding interview problems even without an internet connection.
+> **Status:** early development (v0.1.0). Parsing has known bugs and there are no automated tests yet.
 
-Instead of replacing platforms like LeetCode, GeeksforGeeks, or Codeforces, Codexa complements them by providing a seamless offline environment where users can import problems, solve them locally, run an offline judge, and later submit their solutions on the original platform.
+## Features
 
----
+- **Problem import:** paste a problem statement; title, difficulty, constraints, examples and method signature are extracted
+- **Two run modes:** method-based (LeetCode style, with a generated Java driver) and stdin/stdout
+- **Local Java judge:** run one test case or all of them, with a 5-second time limit
+- **Editor:** Monaco editor with auto-save
+- **Library:** saved problems and favorites, stored in SQLite
+- **Notes** for each session
+- **AI review:** feedback on your code from a local LLM server
+- Copy your solution and open the original problem link
 
-## ✨ Why Codexa?
+## How it works
 
-Coding interview preparation shouldn't stop just because your internet connection does.
+1. The pasted text is cleaned and parsed with regular expressions and, when available, a local LLM.
+2. For method-based problems, Codexa generates a `Runner.java` that calls your `Solution` class.
+3. `javac` and `java` run in a temporary folder.
+4. The output is compared with the expected value according to its type.
 
-Whether you're:
+## System architecture
 
-* ✈️ On a flight
-* 🚆 Traveling by train
-* 🚌 Commuting
-* 🌐 Experiencing poor connectivity
+```mermaid
+flowchart TB
+    subgraph Renderer["Renderer process (React)"]
+        UI["Pages and Monaco editor"]
+        Parser["Problem parser"]
+        Review["AI review service"]
+    end
 
-Codexa lets you continue practicing and pick up exactly where you left off.
+    Bridge["Preload bridge (window.codexa)"]
 
-**No internet should never mean no practice.**
+    subgraph Main["Electron main process"]
+        IPC["IPC handlers"]
+        Services["Problem, session, notes and test case services"]
+        Judge["Java judge"]
+    end
 
----
+    DB[("SQLite via Drizzle")]
+    JDK["javac / java child processes"]
+    LLM["Local LLM server (optional)"]
 
-## 🚀 Features
-
-### Current (MVP)
-
-* 📥 Manual problem import
-* 💻 Monaco-based code editor
-* 💾 Auto-save solutions locally
-* 🗄️ SQLite-powered offline storage
-* ⚖️ Offline code execution (Java)
-* 🧪 Custom test case support
-* 📝 Markdown notes
-* 📋 Copy solution with one click
-* 🔗 Open original problem page
-* 🤖 AI code review (online)
-* 📚 AI-generated solution summary (online)
-
----
-
-## 🛣️ Roadmap
-
-### Version 1
-
-* Electron desktop application
-* React + TypeScript
-* SQLite local database
-* Offline judge
-* AI review
-* AI summaries
-
-### Version 2
-
-* Browser extension for one-click imports
-* Multi-language offline judge
-* Authentication
-* Cloud backup
-* Device synchronization
-
-### Version 3
-
-* Mobile companion app
-* Smart revision planner
-* GitHub backup
-* Analytics dashboard
-
-### Version 4
-
-* AI mock interviews
-* Plugin marketplace
-* Team workspaces
-* Community extensions
-
----
-
-## 🏗️ Tech Stack
-
-### Frontend
-
-* React
-* TypeScript
-* Electron
-* Monaco Editor
-
-### Local Storage
-
-* SQLite
-
-### Backend (Future)
-
-* Express.js
-* PostgreSQL
-* Redis
-
-### AI
-
-* Gemini / OpenAI-compatible APIs
-
----
-
-## 🎯 Product Philosophy
-
-Codexa is **not another coding platform**.
-
-It does not aim to compete with platforms that host coding problems.
-
-Instead, Codexa focuses on providing the **best offline coding workspace**, allowing developers to:
-
-* Import coding problems
-* Continue solving offline
-* Run code locally
-* Organize notes
-* Receive AI feedback
-* Return to the original platform for submission
-
----
-
-## 📌 Workflow
-
-```text
-Open Problem (LeetCode / GFG / Codeforces)
-
-                ↓
-
-        Import into Codexa
-
-                ↓
-
-          Practice Offline
-
-                ↓
-
-         Run Offline Judge
-
-                ↓
-
-      Reconnect to Internet
-
-                ↓
-
-         AI Review (Optional)
-
-                ↓
-
-         Copy Final Solution
-
-                ↓
-
-     Open Original Problem
-
-                ↓
-
- Submit on the Original Platform
+    UI --> Parser
+    UI --> Review
+    UI --> Bridge
+    Parser --> Bridge
+    Parser -- HTTP --> LLM
+    Review -- HTTP --> LLM
+    Bridge -- IPC --> IPC
+    IPC --> Services
+    IPC --> Judge
+    Services --> DB
+    Judge --> DB
+    Judge --> JDK
 ```
 
----
+The UI, parser and AI review run in the renderer. Database access and code execution stay in the main process and are reached only through the preload bridge. Context isolation is on and Node integration is off.
 
-## 📂 Repository Structure
+## Tech stack
 
-```text
-codexa/
-│
-├── apps/
-│   ├── desktop/
-│   ├── backend/
-│   └── extension/
-│
-├── packages/
-│   ├── shared/
-│   └── ui/
-│
-├── docs/
-│   ├── PRD.md
-│   ├── ARCHITECTURE.md
-│   ├── ROADMAP.md
-│   └── TASKS.md
-│
-├── README.md
-└── LICENSE
+Electron, React, TypeScript, Vite, Tailwind CSS, Monaco, SQLite (better-sqlite3) and Drizzle ORM.
+
+## Getting started
+
+### Requirements
+
+- Node.js
+- pnpm 9
+- A JDK, with `java` and `javac` on your `PATH`
+- Optional: a local OpenAI-compatible LLM server, such as `llama-server`
+
+### Run in development
+
+```bash
+git clone https://github.com/tavleen2008/codexa.git
+cd codexa
+pnpm install
+pnpm dev
 ```
 
----
+If `better-sqlite3` fails with a Node module version error, rebuild it for Electron with `@electron/rebuild`.
 
-## 🎯 Long-Term Vision
+### AI setup (optional)
 
-To become the **default offline workspace for coding interview preparation**.
+Codexa sends requests to `http://127.0.0.1:8080/v1/chat/completions` using the model name `qwen`. Start a compatible server there to use AI parsing and review. No cloud API key is needed.
 
-Codexa empowers developers to make productive use of their time—regardless of internet availability—by providing a reliable, developer-friendly environment for coding practice and learning.
+## Keyboard shortcuts
 
----
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl/Cmd + S` | Save |
+| `Ctrl/Cmd + Enter` | Run code |
 
-## 📄 License
+## Project structure
 
-This project is currently under active development.
+```text
+apps/desktop/
+├── electron/       # main process, IPC, preload
+└── src/
+    ├── database/   # schema and migrations
+    ├── parser/     # problem parsing
+    ├── review/     # AI review pipeline
+    ├── services/   # storage and Java judge
+    ├── pages/
+    └── components/
+```
 
-License details will be added before the first public release.
+## Known limitations
+
+- Only Java is supported.
+- Code runs directly on your machine without a sandbox or memory limit. Run only code you trust.
+- The Preferences screen (Java path, API key) is not connected yet.
+- Some pasted text, especially with `<`, `>` or `{}`, can be damaged during cleanup.
+
+## Planned
+
+- Parser fixes and judge tests
+- Output and memory limits
+- Packaged releases
+- Browser extension for one-click import
+- More languages
+
+## License
+
+Not decided yet.
