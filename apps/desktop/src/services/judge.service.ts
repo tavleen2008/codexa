@@ -360,6 +360,11 @@ async function runInterviewAll(
     for (const tc of structuredCases) {
       console.log(`[Interview] Mode detected`);
       const testCase: StructuredTestCase = healTestCase(tc.inputJson, tc.expectedJson, metadata);
+      const formattedInput = Object.entries(testCase.input)
+        .map(([k, v]) => `${k} =\n${JSON.stringify(v)}`)
+        .join('\n\n');
+      const formattedExpected = JSON.stringify(testCase.expected);
+
       // Regenerate Runner.java with this test case's data
       const driver = generateJavaDriver(metadata, testCase);
       await fs.writeFile(path.join(tempDir, 'Runner.java'), driver.files['Runner.java'], 'utf8');
@@ -369,7 +374,7 @@ async function runInterviewAll(
       const recompile = await runProcess('javac', ['Runner.java'], tempDir, TIME_LIMIT_MS);
       if (recompile.timedOut || recompile.exitCode !== 0) {
         const errors = recompile.stderr || 'Failed to compile test driver.';
-        results.push(asTestResult(tc.id, tc.inputJson, tc.expectedJson, createResult({ compileError: true, errors, exitCode: recompile.exitCode ?? 1, executionTime: 0 })));
+        results.push(asTestResult(tc.id, formattedInput, formattedExpected, createResult({ compileError: true, errors, exitCode: recompile.exitCode ?? 1, executionTime: 0 })));
         continue;
       }
       console.log(`[Interview] Runner compiled`);
@@ -399,7 +404,7 @@ async function runInterviewAll(
           exitCode: 0,
         });
       }
-      results.push(asTestResult(tc.id, tc.inputJson, tc.expectedJson, result));
+      results.push(asTestResult(tc.id, formattedInput, formattedExpected, result));
     }
 
     const passed = results.filter((r) => r.success).length;

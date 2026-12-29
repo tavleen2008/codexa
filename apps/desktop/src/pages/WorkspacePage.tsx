@@ -5,6 +5,7 @@ import MonacoEditor from '@monaco-editor/react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { TestCase, StructuredTestCaseRow } from '../database/schema.js';
 import type { ProblemMetadata } from '../parser/types.js';
+import type { RunAllResult } from '../services/judge/types.js';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/Tabs';
@@ -76,7 +77,8 @@ export function WorkspacePage() {
   const [structuredTestCases, setStructuredTestCases] = useState<StructuredTestCaseRow[]>([]);
   const [selectedTestCaseId, setSelectedTestCaseId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'testcases');
-  const [judgeResult, setJudgeResult] = useState<any>(null);
+  const [runAllResult, setRunAllResult] = useState<RunAllResult | null>(null);
+  const [selectedResultCaseIndex, setSelectedResultCaseIndex] = useState(0);
   const [isRunning, setIsRunning] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState('');
@@ -302,22 +304,30 @@ Output format MUST be valid JSON with the following structure:
     if (!sessionId) return;
     setIsRunning(true);
     setActiveTab('output');
-    setJudgeResult(null);
+    setRunAllResult(null);
+    setSelectedResultCaseIndex(0);
     try {
       await save(code, false);
-      const result = await window.codexa.judge.run(Number(sessionId), selectedTestCaseId ?? undefined);
-      setJudgeResult(result);
+      const result = await window.codexa.judge.runAll(Number(sessionId));
+      setRunAllResult(result);
+      const firstFailedIdx = result.results.findIndex((r) => !r.success);
+      setSelectedResultCaseIndex(firstFailedIdx >= 0 ? firstFailedIdx : 0);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An unexpected internal error occurred.';
-      setJudgeResult({
-        success: false, compileError: false, runtimeError: false, timeLimitExceeded: false,
-        output: '', errors: message, executionTime: 0, exitCode: 1,
+      setRunAllResult({
+        success: false,
+        compileError: false,
+        total: 0,
+        passed: 0,
+        executionTime: 0,
+        errors: message,
+        results: [],
       });
       showToast('Execution failed.', 'error');
     } finally {
       setIsRunning(false);
     }
-  }, [sessionId, code, save, selectedTestCaseId, showToast]);
+  }, [sessionId, code, save, showToast]);
 
   // -------------------------------------------------------------------------
   // AI Review
@@ -329,24 +339,32 @@ Output format MUST be valid JSON with the following structure:
     setReviewError(null);
     setActiveTab('ai-review');
 
+    const activeCaseResult = runAllResult?.results[selectedResultCaseIndex] ?? runAllResult?.results[0];
+
     // Build selectedTestCase block from last judge result
-    const selectedTestCase = selectedTestCaseId
+    const selectedTestCase = activeCaseResult
+      ? {
+          input: activeCaseResult.input,
+          expectedOutput: activeCaseResult.expectedOutput,
+          actualOutput: activeCaseResult.output || activeCaseResult.errors || '',
+        }
+      : selectedTestCaseId
       ? (() => {
           const tc = testCases.find(t => t.id === selectedTestCaseId);
           return tc ? {
             input: tc.input,
             expectedOutput: tc.expectedOutput,
-            actualOutput: judgeResult?.output ?? judgeResult?.errors ?? '',
+            actualOutput: '',
           } : undefined;
         })()
       : undefined;
 
     // Derive a human-readable execution status from the last judge result
-    const executionStatus = judgeResult
-      ? judgeResult.compileError        ? 'Compilation Error'
-        : judgeResult.runtimeError      ? 'Runtime Error'
-        : judgeResult.timeLimitExceeded ? 'Time Limit Exceeded'
-        : judgeResult.success           ? 'Accepted'
+    const executionStatus = runAllResult
+      ? runAllResult.compileError              ? 'Compilation Error'
+        : activeCaseResult?.runtimeError      ? 'Runtime Error'
+        : activeCaseResult?.timeLimitExceeded ? 'Time Limit Exceeded'
+        : runAllResult.success                ? 'Accepted'
         : 'Wrong Answer'
       : 'Not Run';
 
@@ -358,10 +376,10 @@ Output format MUST be valid JSON with the following structure:
         problemStatement: data.problem.statement,
         userCode: code,
         executionStatus,
-        executionOutput:  judgeResult?.output    ?? '',
-        compilerErrors:   judgeResult?.errors    ?? '',
-        runtimeErrors:    judgeResult?.runtimeError ? (judgeResult.errors ?? '') : '',
-        executionTime:    judgeResult?.executionTime ?? 0,
+        executionOutput:  activeCaseResult?.output ?? '',
+        compilerErrors:   runAllResult?.compileError ? (runAllResult.errors || '') : '',
+        runtimeErrors:    activeCaseResult?.runtimeError ? (activeCaseResult.errors || '') : '',
+        executionTime:    runAllResult?.executionTime ?? 0,
         selectedTestCase,
       });
       setReview(result);
@@ -382,7 +400,7 @@ Output format MUST be valid JSON with the following structure:
     } finally {
       setIsReviewing(false);
     }
-  }, [data, sessionId, isReviewing, code, judgeResult, selectedTestCaseId, testCases]);
+  }, [data, sessionId, isReviewing, code, runAllResult, selectedResultCaseIndex, selectedTestCaseId, testCases]);
 
   // -------------------------------------------------------------------------
   // Keyboard shortcuts
@@ -564,10 +582,7 @@ Output format MUST be valid JSON with the following structure:
   let selectedInput = '';
   let selectedExpectedOutput = '';
 
-  if (judgeResult && 'input' in judgeResult && judgeResult.input) {
-    selectedInput = judgeResult.input;
-    selectedExpectedOutput = judgeResult.expectedOutput;
-  } else if (problem?.mode === 'interview') {
+  if (problem?.mode === 'interview') {
     const stc = structuredTestCases.find(tc => tc.id === selectedTestCaseId);
     if (stc) {
       try {
@@ -865,86 +880,157 @@ Output format MUST be valid JSON with the following structure:
 
                 {/* ── Output ── */}
                 <TabsContent value="output" className="h-full m-0 p-5 overflow-y-auto">
-                  <div className="flex flex-col h-full max-w-3xl gap-6">
-                    <div className="flex justify-between items-center">
-                      <h3 className="text-sm font-medium text-primary">Output</h3>
-                      <span className={cn(
-                        'text-xs font-medium flex items-center gap-1.5',
-                        isRunning ? 'text-muted' : judgeResult?.success ? 'text-success' : 'text-destructive'
-                      )}>
-                        <div className={cn('w-1.5 h-1.5 rounded-full', isRunning ? 'bg-muted' : judgeResult?.success ? 'bg-success' : 'bg-destructive')} />
-                        {isRunning ? 'Running' : judgeResult?.success ? 'Success' : 'Failed'}
-                      </span>
-                    </div>
+                  {(() => {
+                    const selectedCase = runAllResult?.results[selectedResultCaseIndex];
+                    const hasRuntimeError = runAllResult?.results.some(r => r.runtimeError);
+                    const hasTle = runAllResult?.results.some(r => r.timeLimitExceeded);
+                    const verdictLabel = !runAllResult
+                      ? null
+                      : runAllResult.compileError
+                      ? 'Compile Error'
+                      : runAllResult.success
+                      ? 'Accepted'
+                      : hasRuntimeError
+                      ? 'Runtime Error'
+                      : hasTle
+                      ? 'Time Limit Exceeded'
+                      : 'Wrong Answer';
 
-                    {isRunning ? (
-                      <div className="rounded-lg border border-border bg-surface p-4 text-sm text-secondary">
-                        <div className="flex items-center gap-2 text-primary">
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span className="font-medium">Compiling and running your Java solution...</span>
-                        </div>
+                    return (
+                      <div className="flex flex-col h-full max-w-3xl gap-5">
+                        {isRunning ? (
+                          <div className="rounded-lg border border-border bg-surface p-4 text-sm text-secondary">
+                            <div className="flex items-center gap-2 text-primary">
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <span className="font-medium">Compiling and running all test cases...</span>
+                            </div>
+                          </div>
+                        ) : !runAllResult ? (
+                          <div className="rounded-lg border border-border bg-surface p-4 text-sm text-secondary">
+                            Run your Java solution to execute all test cases and see results here.
+                          </div>
+                        ) : (
+                          <>
+                            {/* LeetCode-style Verdict Header */}
+                            <div className="flex flex-wrap items-baseline gap-4">
+                              <span className={cn(
+                                'text-lg font-semibold',
+                                runAllResult.success ? 'text-success' : 'text-destructive'
+                              )}>
+                                {verdictLabel}
+                              </span>
+                              <span className="text-xs text-muted">
+                                {runAllResult.passed} / {runAllResult.total} testcases passed
+                              </span>
+                              <span className="text-xs text-muted">
+                                Runtime: {runAllResult.executionTime} ms
+                              </span>
+                            </div>
+
+                            {/* Compile Error or Top-Level Error */}
+                            {(runAllResult.compileError || (runAllResult.results.length === 0 && runAllResult.errors)) ? (
+                              <div className="flex flex-col gap-2">
+                                <label className="text-xs font-medium text-destructive">
+                                  {runAllResult.compileError ? 'Compilation Error' : 'Error'}
+                                </label>
+                                <pre className="whitespace-pre-wrap break-words rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs font-mono text-destructive">
+                                  {runAllResult.errors || 'Execution failed.'}
+                                </pre>
+                              </div>
+                            ) : (
+                              <>
+                                {/* Case Selector Pills */}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {runAllResult.results.map((res, idx) => {
+                                    const isSelected = idx === selectedResultCaseIndex;
+                                    return (
+                                      <button
+                                        key={res.testCaseId ?? idx}
+                                        onClick={() => setSelectedResultCaseIndex(idx)}
+                                        className={cn(
+                                          'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors border',
+                                          isSelected
+                                            ? 'bg-surface-elevated text-primary border-border'
+                                            : 'bg-surface/40 text-secondary border-transparent hover:bg-surface-elevated/60 hover:text-primary'
+                                        )}
+                                      >
+                                        {res.success ? (
+                                          <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
+                                        ) : (
+                                          <X className="w-3.5 h-3.5 text-destructive shrink-0" />
+                                        )}
+                                        <span>Case {idx + 1}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Selected Case Details */}
+                                {selectedCase && (
+                                  <div className="flex flex-col gap-4">
+                                    <div className="flex flex-col gap-1.5">
+                                      <div className="text-xs font-medium text-muted">Input</div>
+                                      <pre className="whitespace-pre-wrap break-words rounded-md border border-border/60 bg-surface p-3 text-xs font-mono text-primary">
+                                        {selectedCase.input || '(empty)'}
+                                      </pre>
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5">
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-xs font-medium text-muted">
+                                          {selectedCase.runtimeError
+                                            ? 'Runtime Error'
+                                            : selectedCase.timeLimitExceeded
+                                            ? 'Time Limit Exceeded'
+                                            : 'Output'}
+                                        </span>
+                                        <span className="text-[11px] text-muted">{selectedCase.executionTime} ms</span>
+                                      </div>
+                                      <pre className={cn(
+                                        'whitespace-pre-wrap break-words rounded-md border p-3 text-xs font-mono',
+                                        selectedCase.success
+                                          ? 'border-border/60 bg-surface text-primary'
+                                          : 'border-destructive/40 bg-destructive/5 text-destructive'
+                                      )}>
+                                        {selectedCase.runtimeError || selectedCase.timeLimitExceeded
+                                          ? (selectedCase.errors || selectedCase.output || '(No output captured.)')
+                                          : (selectedCase.output || '(Program produced no output.)')}
+                                      </pre>
+                                    </div>
+
+                                    <div className="flex flex-col gap-1.5">
+                                      <div className="text-xs font-medium text-muted">Expected</div>
+                                      <pre className="whitespace-pre-wrap break-words rounded-md border border-border/60 bg-surface p-3 text-xs font-mono text-primary">
+                                        {selectedCase.expectedOutput || '(empty)'}
+                                      </pre>
+                                    </div>
+
+                                    {!selectedCase.success && selectedCase.errors && !selectedCase.runtimeError && !selectedCase.timeLimitExceeded && (
+                                      <div className="flex flex-col gap-1.5">
+                                        <div className="text-xs font-medium text-muted">Details</div>
+                                        <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-surface/60 p-3 text-xs font-mono text-secondary">
+                                          {selectedCase.errors}
+                                        </pre>
+                                      </div>
+                                    )}
+
+                                    {selectedCase.success && selectedCase.errors && (
+                                      <details className="text-xs">
+                                        <summary className="cursor-pointer text-muted hover:text-secondary mb-1">stderr</summary>
+                                        <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-surface p-3 font-mono text-muted">
+                                          {selectedCase.errors}
+                                        </pre>
+                                      </details>
+                                    )}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </>
+                        )}
                       </div>
-                    ) : !judgeResult ? (
-                      <div className="rounded-lg border border-border bg-surface p-4 text-sm text-secondary">
-                        Run your Java solution to see compiler output, runtime errors, and program output here.
-                      </div>
-                    ) : (
-                      <>
-                        <div className="rounded-lg border border-border bg-surface p-4">
-                          <div className="text-xs text-muted mb-2">Selected Test Case</div>
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <div>
-                              <div className="text-[11px] uppercase tracking-wide text-muted mb-1">Input</div>
-                              <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-background p-3 text-xs font-mono text-primary">
-                                {selectedInput || '(empty)'}
-                              </pre>
-                            </div>
-                            <div>
-                              <div className="text-[11px] uppercase tracking-wide text-muted mb-1">Expected Output</div>
-                              <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-background p-3 text-xs font-mono text-primary">
-                                {selectedExpectedOutput || '(empty)'}
-                              </pre>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-col gap-3">
-                          <label className="text-xs font-medium text-secondary">
-                            {judgeResult.compileError ? 'Compilation Error'
-                              : judgeResult.runtimeError ? 'Runtime Error'
-                              : judgeResult.timeLimitExceeded ? 'Time Limit Exceeded'
-                              : 'Program Output'}
-                          </label>
-                          <pre className="min-h-[6rem] whitespace-pre-wrap break-words rounded-md border border-border bg-surface p-3 text-xs font-mono text-primary">
-                            {judgeResult.compileError || judgeResult.runtimeError || judgeResult.timeLimitExceeded
-                              ? (judgeResult.errors || judgeResult.output || '(No output captured.)')
-                              : (judgeResult.output || judgeResult.errors || '(Program produced no output.)')}
-                          </pre>
-                          {judgeResult.success && judgeResult.errors && (
-                            <details className="text-xs">
-                              <summary className="cursor-pointer text-muted hover:text-secondary mb-1">stderr</summary>
-                              <pre className="whitespace-pre-wrap break-words rounded-md border border-border/50 bg-surface p-3 font-mono text-muted">
-                                {judgeResult.errors}
-                              </pre>
-                            </details>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4 text-sm">
-                          <div className="rounded-md border border-border bg-surface p-3">
-                            <div className="text-xs text-muted mb-1">Execution Time</div>
-                            <div className="text-primary font-medium">{judgeResult.executionTime} ms</div>
-                          </div>
-                          <div className="rounded-md border border-border bg-surface p-3">
-                            <div className="text-xs text-muted mb-1">Exit Code</div>
-                            <div className={cn('font-medium', judgeResult.exitCode === 0 ? 'text-success' : 'text-destructive')}>
-                              {judgeResult.exitCode}
-                            </div>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                    );
+                  })()}
                 </TabsContent>
 
                 {/* ── AI Review ── */}
