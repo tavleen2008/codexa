@@ -17,19 +17,33 @@ function getProblemPasteText(event: React.ClipboardEvent<HTMLTextAreaElement>): 
   const html = event.clipboardData.getData('text/html');
   if (!html || !/<sup\b/i.test(html)) return plainText;
 
-  const container = document.createElement('div');
-  container.innerHTML = html;
-  container.querySelectorAll('sup').forEach((superscript) => {
-    superscript.textContent = `^${superscript.textContent ?? ''}`;
-  });
-  const reconstructed = container.innerText.trim();
+  // DOMParser gives an inert document (no scripts or image loads). innerText
+  // needs layout, which it lacks, so line breaks are rebuilt by hand.
+  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  const reconstructed = htmlToText(body).replace(/\n{3,}/g, '\n\n').trim();
   return reconstructed || plainText;
+}
+
+const BLOCK_TAGS = /^(P|DIV|PRE|UL|OL|LI|H[1-6]|TABLE|TR|SECTION|ARTICLE|BLOCKQUOTE)$/;
+
+function htmlToText(node: Node, inPre = false): string {
+  if (node.nodeType === 3) {
+    const text = node.textContent ?? '';
+    return inPre ? text : text.replace(/\s+/g, ' ');
+  }
+  const tag = node.nodeName;
+  if (tag === 'BR') return '\n';
+  if (tag === 'SCRIPT' || tag === 'STYLE') return '';
+  const text = Array.from(node.childNodes, (child) => htmlToText(child, inPre || tag === 'PRE')).join('');
+  if (tag === 'SUP') return `^${text}`;
+  return BLOCK_TAGS.test(tag) ? `\n${text}\n` : text;
 }
 
 export function StartSessionPage() {
   const navigate = useNavigate();
   const [statement, setStatement] = useState('');
   const [url, setUrl] = useState('');
+  const [starterCode, setStarterCode] = useState('');
   const [isParsing, setIsParsing] = useState(false);
   const [parseProgress, setParseProgress] = useState('');
   const [toast, setToast] = useState<{message: string, type: 'success' | 'error'} | null>(null);
@@ -64,7 +78,7 @@ export function StartSessionPage() {
     try {
       parsed = await parseProblem(statement, url.trim(), (msg) => {
         setParseProgress(msg);
-      });
+      }, starterCode.trim());
     } catch (error: any) {
       console.error(error);
       showToast(`Parsing failed: ${error.message}`, 'error');
@@ -206,6 +220,17 @@ export function StartSessionPage() {
               <strong className="text-primary">Tip:</strong> Paste the problem statement with proper indentation for a better experience.
             </p>
           </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label className="text-sm font-medium text-primary">Starter Code <span className="text-muted font-normal">(Optional, Java)</span></label>
+          <Textarea
+            placeholder="class Solution { public int[] twoSum(int[] nums, int target) { } }"
+            className="h-28 resize-y font-mono text-sm"
+            value={starterCode}
+            onChange={(e) => setStarterCode(e.target.value)}
+            spellCheck={false}
+          />
         </div>
 
         <div className="flex flex-col gap-2">

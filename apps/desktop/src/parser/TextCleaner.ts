@@ -1,46 +1,19 @@
 /**
- * TextCleaner.ts — Lightweight regex cleaner to optimize the raw problem text
- * before sending it to the AI parser.
+ * Cleans pasted plain text for parsing. Only whole lines are ever removed:
+ * the input is not HTML, and <, >, {} are part of the problem.
  */
-
-const NOISE_SECTIONS = [
-  /related\s+problems/i,
-  /discussion/i,
-  /editorial/i,
-  /comments/i,
-  /solutions?/i,
-  /accepted/i,
-  /submissions?/i,
-];
-
-const UI_NOISE_RE = [
-  /<[^>]+>/g, // Strip HTML tags
-  /\{(?:[^{}]|(?:\{[^{}]*\}))*\}/g, // Extremely naive CSS/JS stripping
-  /\b(?:sign\s*in|sign\s*up|log\s*in|register|cookie\s*policy|privacy\s*policy)\b/gi,
-  /dark\s*mode|light\s*mode/gi,
-];
+const UI_LINE_RE = /^(sign ?in|sign ?up|log ?in|register|cookie policy|privacy policy|dark mode|light mode)$/i;
+const FOOTER_RE = /^(related problems|discussion( \(\d+\))?|editorial|comments( \(\d+\))?|solutions|accepted|submissions|seen this question in a real interview before\?.*)$/i;
 
 export function cleanProblemText(rawText: string): string {
-  let cleaned = rawText;
-
-  // 1. Truncate at terminal sections (Token Optimization)
-  for (const sectionRe of NOISE_SECTIONS) {
-    // Look for the section title as a standalone line or header
-    // e.g., "Related Problems", "Submissions"
-    const match = new RegExp(`^\\s*${sectionRe.source}\\s*$`, 'im').exec(cleaned);
-    if (match) {
-      cleaned = cleaned.slice(0, match.index);
-    }
+  const kept: string[] = [];
+  let seenExample = false;
+  for (const line of rawText.replace(/\r\n?/g, '\n').split('\n')) {
+    const t = line.trim();
+    if (seenExample && FOOTER_RE.test(t)) break;
+    if (UI_LINE_RE.test(t)) continue;
+    if (/^(sample )?(example|input)\b/i.test(t)) seenExample = true;
+    kept.push(line);
   }
-
-  // 2. Strip UI Noise
-  for (const re of UI_NOISE_RE) {
-    cleaned = cleaned.replace(re, '');
-  }
-
-  // 3. Normalize whitespace (remove excessive blank lines and spaces)
-  cleaned = cleaned.replace(/[ \t]+/g, ' ');
-  cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
-
-  return cleaned.trim();
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }

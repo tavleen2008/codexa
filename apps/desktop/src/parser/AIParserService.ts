@@ -2,222 +2,122 @@ import { aiService } from '../services/ai.service.js';
 import { buildMethodSignaturePrompt, buildSemanticExamplePrompt, buildRepairPrompt } from './PromptBuilder.js';
 import { cleanProblemText } from './TextCleaner.js';
 import { parseWithRegex, RegexParsedData } from './RegexParser.js';
-import { parseLeetCode } from './platforms/leetcode.parser.js';
+import { parseSignature } from './signature.js';
+import { structureExample, matchesType } from './structureExample.js';
 import { getCachedParse, setCachedParse, PARSER_VERSION } from './ParserCache.js';
-import type { ParsedProblem, ParsedExample, ExecutionMode, ProblemMetadata } from './types.js';
+import type { ParsedProblem, ParsedExample, ProblemMetadata } from './types.js';
 import { normalizeByJavaType } from '../services/judge/TypeNormalizer.js';
 
-function isLikelyLeetCode(rawText: string, sourceHint = ''): boolean {
-  const haystack = `${sourceHint}\n${rawText}`.toLowerCase();
-  // Check URL hint first (most reliable)
-  if (haystack.includes('leetcode')) return true;
-  // Heuristic: presence of a Java Solution class stub strongly suggests LeetCode-style
-  return /class\s+Solution\s*\{/i.test(rawText);
-}
-
-function buildStructuredExampleFromRaw(
-  rawInput: string,
-  rawOutput: string,
-  metadata: ProblemMetadata,
-): { input: Record<string, unknown>; expected: unknown } | undefined {
-  const oneLine = rawInput
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .join(' ');
-
-  const assignmentRe = /([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*/g;
-  const positions: Array<{ start: number; nameEnd: number; name: string }> = [];
-  let match: RegExpExecArray | null;
-  while ((match = assignmentRe.exec(oneLine)) !== null) {
-    positions.push({ start: match.index, nameEnd: match.index + match[0].length, name: match[1] });
-  }
-
-  if (positions.length === 0) return undefined;
-
-  const valueMap: Record<string, string> = {};
-  for (let i = 0; i < positions.length; i++) {
-    const { nameEnd, name } = positions[i];
-    const end = i + 1 < positions.length ? positions[i + 1].start : oneLine.length;
-    let j = end - 1;
-    while (j >= nameEnd && (oneLine[j] === ',' || oneLine[j] === ' ')) j--;
-    valueMap[name] = oneLine.slice(nameEnd, j + 1).trim();
-  }
-
-  const inputObj: Record<string, unknown> = {};
-  for (const param of metadata.parameters) {
-    if (!(param.name in valueMap)) return undefined;
-    const parsed = normalizeByJavaType(valueMap[param.name], param.type);
-    inputObj[param.name] = parsed;
-  }
-
-  const expected = normalizeByJavaType(rawOutput.trim(), metadata.returnType);
-
-  return { input: inputObj, expected };
-}
-
-function makeExampleWithFallback(
-  example: { input: string; output: string; explanation?: string },
-  metadata?: ProblemMetadata,
-): ParsedExample {
-  const base: ParsedExample = {
-    input: example.input,
-    expectedOutput: example.output,
-    explanation: example.explanation,
-  };
-
-  if (metadata) {
-    const structured = buildStructuredExampleFromRaw(example.input, example.output, metadata);
-    if (structured) {
-      base.structuredInput = structured.input;
-      base.structuredExpected = structured.expected;
-    }
-  }
-
-  return base;
-}
-
-export async function parseWithAI(rawText: string, sourceHint = '', onProgress?: (msg: string) => void): Promise<ParsedProblem> {
+export async function parseWithAI(
+  rawText: string,
+  sourceHint = '',
+  onProgress?: (msg: string) => void,
+  starterCode = '',
+): Promise<ParsedProblem> {
   const cleanedText = cleanProblemText(rawText);
+  const { url, model } = aiService.getSettings();
+  const cacheKey = JSON.stringify([rawText, starterCode, sourceHint, url, model]);
 
-  // 1. Check Cache
   onProgress?.('✓ Checking cache...');
-  const cached = await getCachedParse(cleanedText);
-  if (cached) {
-    onProgress?.('✓ Cache hit!');
-    return cached;
-  }
+  const cached = await getCachedParse(cacheKey);
+  if (cached) return cached;
 
-  // 2. Stage 1: Deterministic Extraction
-  onProgress?.('✓ Cleaning text');
   const regexData = parseWithRegex(cleanedText, sourceHint);
-  
-  // 3. Stage 2: Phase 1 AI - Method Signature
-  onProgress?.('⏳ Parsing method signature (AI)...');
-  const { system: sigSystem, user: sigUser } = buildMethodSignaturePrompt(cleanedText);
-  
-  let metadata: ProblemMetadata | undefined = undefined;
-  let mode: ExecutionMode = 'competitive';
-  let warnings: string[] = [];
-  // Always run the deterministic parser first — pure regex, no network cost.
-  // This gives us a baseline and ensures mode='interview' is set even if AI fails.
-  const deterministicResult = parseLeetCode(cleanedText);
+  const warnings: string[] = [];
+  let failed = false;
 
-  // AI: Method Signature (overrides deterministic if successful)
-  try {
-    const rawSig = await aiService.generateJson(sigSystem, sigUser);
-    const parsedSig = JSON.parse(rawSig);
-
-    // Some models return null string 'null' or empty object
-    if (parsedSig && typeof parsedSig === 'object' && parsedSig.methodName) {
-      mode = 'interview';
-      metadata = {
-        className: parsedSig.className || 'Solution',
-        methodName: parsedSig.methodName,
-        returnType: parsedSig.returnType || 'void',
-        parameters: Array.isArray(parsedSig.parameters) ? parsedSig.parameters : [],
-        isStatic: false,
-      };
+  // Signature: starter code, then the paste itself, then AI.
+  let metadata = parseSignature(starterCode) ?? parseSignature(cleanedText);
+  if (!metadata) {
+    onProgress?.('⏳ Parsing method signature (AI)...');
+    try {
+      const { system, user } = buildMethodSignaturePrompt(
+        starterCode ? `${cleanedText}\n\n${starterCode}` : cleanedText,
+      );
+      const sig = JSON.parse(await aiService.generateJson(system, user));
+      if (sig?.methodName) {
+        metadata = {
+          className: sig.className || 'Solution',
+          methodName: sig.methodName,
+          returnType: sig.returnType || 'void',
+          parameters: Array.isArray(sig.parameters) ? sig.parameters : [],
+          isStatic: false,
+        };
+      }
+    } catch (err: any) {
+      failed = true;
+      warnings.push(`Method signature AI parsing failed: ${err.message}`);
     }
-  } catch (err: any) {
-    warnings.push(`Method signature AI parsing failed: ${err.message}`);
   }
 
-  // Fallback: use deterministic result when AI returned nothing usable.
-  // This handles pastes that don't contain 'leetcode' in the text.
-  if (!metadata && deterministicResult?.metadata) {
-    mode = deterministicResult.mode;
-    metadata = deterministicResult.metadata;
-    warnings.push('Used deterministic parser fallback for interview metadata.');
-  }
-
-  // 4. Stage 3: Phase 2 AI - Semantic Examples
-  const parsedExamples: ParsedExample[] = [];
-
-  if (mode === 'interview' && metadata && regexData.examples && regexData.examples.length > 0) {
-    onProgress?.(`⏳ Parsing ${regexData.examples.length} examples (AI)...`);
-    
-    for (let i = 0; i < regexData.examples.length; i++) {
-      const ex = regexData.examples[i];
-      // Construct a single raw example string to feed the AI
-      const rawExampleStr = `Input:\n${ex.input}\nOutput:\n${ex.output}`;
-      const { system: exSystem, user: exUser } = buildSemanticExamplePrompt(metadata, rawExampleStr);
-      
-      try {
-        let rawEx = await aiService.generateJson(exSystem, exUser);
-        let parsedEx;
+  const examples: ParsedExample[] = [];
+  for (const [i, ex] of regexData.examples.entries()) {
+    const example: ParsedExample = { input: ex.input, expectedOutput: ex.output, explanation: ex.explanation };
+    if (metadata) {
+      let structured: { input: Record<string, unknown>; expected: unknown } | undefined =
+        structureExample(ex.input, ex.output, metadata);
+      if (!structured) {
+        onProgress?.(`⏳ Parsing example ${i + 1} (AI)...`);
         try {
-          parsedEx = JSON.parse(rawEx);
-          validateSemanticExample(parsedEx);
+          structured = await structureWithAI(metadata, `Input:\n${ex.input}\nOutput:\n${ex.output}`);
         } catch (err: any) {
-          onProgress?.(`⚠️ Repairing example ${i + 1}...`);
-          const { system: repairSys, user: repairUser } = buildRepairPrompt(rawEx, err.message, 'semanticExample');
-          rawEx = await aiService.generateJson(repairSys, repairUser);
-          parsedEx = JSON.parse(rawEx);
-          validateSemanticExample(parsedEx);
+          failed = true;
+          warnings.push(`Example ${i + 1} parsing failed: ${err.message}`);
         }
-        
-        const enrichedExample = makeExampleWithFallback(
-          {
-            input: ex.input,
-            output: ex.output,
-            explanation: ex.explanation,
-          },
-          metadata,
-        );
-        if (parsedEx?.inputs && parsedEx?.expectedOutput !== undefined) {
-          const normInputs: Record<string, unknown> = {};
-          for (const param of metadata.parameters) {
-            if (param.name in parsedEx.inputs) {
-              normInputs[param.name] = normalizeByJavaType(parsedEx.inputs[param.name], param.type);
-            }
-          }
-          enrichedExample.structuredInput = normInputs;
-          enrichedExample.structuredExpected = normalizeByJavaType(parsedEx.expectedOutput, metadata.returnType);
-        }
-        parsedExamples.push(enrichedExample);
-      } catch (err: any) {
-        warnings.push(`Example ${i + 1} parsing failed: ${err.message}`);
-        // Fallback to raw text if AI fails
-        parsedExamples.push(makeExampleWithFallback({
-          input: ex.input,
-          output: ex.output,
-          explanation: ex.explanation,
-        }, metadata));
+      }
+      if (structured) {
+        example.structuredInput = structured.input;
+        example.structuredExpected = structured.expected;
       }
     }
-  } else {
-    // Competitive mode or failed signature
-    for (const ex of regexData.examples) {
-      parsedExamples.push(makeExampleWithFallback({
-        input: ex.input,
-        output: ex.output,
-        explanation: ex.explanation,
-      }, metadata));
-    }
+    examples.push(example);
   }
-
-  const confidence = calculateConfidence(regexData, parsedExamples, metadata);
 
   const result: ParsedProblem = {
     title: regexData.title || 'Untitled Problem',
     difficulty: regexData.difficulty || 'unknown',
-    source: regexData.source || 'Custom', 
-    statement: cleanedText,
+    source: regexData.source || 'Custom',
+    statement: rawText.trim(),
     constraints: regexData.constraints,
-    examples: parsedExamples,
-    mode,
+    examples,
+    mode: metadata ? 'interview' : 'competitive',
     metadata,
-    confidence,
+    confidence: calculateConfidence(regexData, examples, metadata),
     parserVersion: PARSER_VERSION,
     warnings,
   };
 
-  // Save to Cache
-  await setCachedParse(cleanedText, result);
+  // Never cache a failed or example-less parse.
+  if (!failed && examples.length > 0) await setCachedParse(cacheKey, result);
   onProgress?.('✓ Ready');
-  
   return result;
+}
+
+async function structureWithAI(metadata: ProblemMetadata, rawExample: string) {
+  const attempt = (raw: string) => {
+    const json = JSON.parse(raw);
+    validateSemanticExample(json);
+    const input: Record<string, unknown> = {};
+    for (const p of metadata.parameters) {
+      input[p.name] = normalizeByJavaType(json.inputs[p.name], p.type);
+      if (input[p.name] === undefined) throw new Error(`Missing parameter "${p.name}"`);
+    }
+    const expected = normalizeByJavaType(json.expectedOutput, metadata.returnType);
+    // Custom types cannot be checked, known ones must match.
+    if (/^(int|long|double|boolean|char|String)(\[\])*$/.test(metadata.returnType) && !matchesType(expected, metadata.returnType)) {
+      throw new Error('expectedOutput has the wrong type');
+    }
+    return { input, expected };
+  };
+
+  const { system, user } = buildSemanticExamplePrompt(metadata, rawExample);
+  const raw = await aiService.generateJson(system, user);
+  try {
+    return attempt(raw);
+  } catch (err: any) {
+    const repair = buildRepairPrompt(raw, err.message, 'semanticExample');
+    return attempt(await aiService.generateJson(repair.system, repair.user));
+  }
 }
 
 function validateSemanticExample(json: any) {

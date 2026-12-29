@@ -55,7 +55,7 @@ function extractConstraints(text: string): string[] {
   // Split by common list markers (- or *) or newlines
   const constraints = block
     .split(/\n+/)
-    .map(line => line.replace(/^[\s\-\*•]+/, '').trim())
+    .map(line => line.replace(/^\s*(?:•\s*|[-*]\s+)/, '').trim())
     .filter(line => line.length > 0);
 
   return constraints;
@@ -103,7 +103,7 @@ export function extractExamples(text: string): Array<{ input: string; output: st
   /** Matches: Output / Output: / Output 1: / Sample Output / Sample Output: / … */
   const OUTPUT_LINE_RE = /^[ \t]*(?:sample\s+)?output(?:\s*\d+)?\s*(?::\s*(.*?))?[ \t]*$/i;
   /** Matches: Explanation / Explanation: (standalone heading only) */
-  const EXPL_LINE_RE   = /^[ \t]*explanations?\s*(?::\s*)?[ \t]*$/i;
+  const EXPL_LINE_RE   = /^[ \t]*explanations?\s*(?::.*)?$/i;
   /** Matches: Example 1: / Example 2: / Test Case 1: etc. — label-only lines */
   const EXAMPLE_LABEL_RE = /^[ \t]*(?:example|test\s*case|sample)\s*#?\d+\s*:?[ \t]*$/i;
   /**
@@ -144,7 +144,8 @@ export function extractExamples(text: string): Array<{ input: string; output: st
       const inline = m[1] !== undefined ? m[1].trim() : undefined;
       tokens.push({ kind: 'output', headingStart: offset, valueStart: lineEnd, ...(inline !== undefined ? { inlineValue: inline } : {}) });
     } else if (EXPL_LINE_RE.test(line)) {
-      tokens.push({ kind: 'explanation', headingStart: offset, valueStart: lineEnd });
+      const colon = line.indexOf(':');
+      tokens.push({ kind: 'explanation', headingStart: offset, valueStart: colon === -1 ? lineEnd : offset + colon + 1 });
     } else if (EXAMPLE_LABEL_RE.test(line)) {
       // Example labels ("Example 1:", "Test Case 2:") act as value boundaries
       // but carry no data themselves — treat them as stops.
@@ -165,14 +166,18 @@ export function extractExamples(text: string): Array<{ input: string; output: st
   const body = (from: number, to: number): string => text.slice(from, to).trim();
 
   /**
-   * Resolve the string value for a token:
-   *   - Returns inlineValue when it is a non-empty string (value on heading line).
-   *   - Otherwise slices from valueStart to the next heading's headingStart.
-   *   An empty inlineValue means "colon present but no text followed", so we
-   *   fall through to the body slice.
+   * Value of a token. An inline value ("Input: grid = [[1,0],") continues onto
+   * following lines only while its brackets are still open.
    */
-  const getValue = (tok: Token, nextHeadingStart: number): string =>
-    tok.inlineValue ? tok.inlineValue : body(tok.valueStart, nextHeadingStart);
+  const getValue = (tok: Token, nextHeadingStart: number): string => {
+    if (!tok.inlineValue) return body(tok.valueStart, nextHeadingStart);
+    let value = tok.inlineValue;
+    for (const line of body(tok.valueStart, nextHeadingStart).split('\n')) {
+      if (openBrackets(value) <= 0) break;
+      value += '\n' + line.trim();
+    }
+    return value;
+  };
 
   const examples: Array<{ input: string; output: string; explanation: string }> = [];
   let i = 0;
@@ -220,4 +225,9 @@ export function extractExamples(text: string): Array<{ input: string; output: st
   }
 
   return examples;
+}
+
+function openBrackets(value: string): number {
+  const bare = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'/g, '');
+  return (bare.match(/[\[{]/g)?.length ?? 0) - (bare.match(/[\]}]/g)?.length ?? 0);
 }

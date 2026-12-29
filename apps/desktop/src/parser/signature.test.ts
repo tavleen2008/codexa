@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLeetCodeMetadata } from './platforms/leetcode.parser.js';
+import { parseSignature } from './signature.js';
 
-test('parseLeetCodeMetadata - Regression Tests for Array Types', () => {
+test('parseSignature - Regression Tests for Array Types', () => {
   // LeetCode 73
   const test1 = `
 class Solution {
@@ -11,7 +11,7 @@ class Solution {
     }
 }
   `;
-  const res1 = parseLeetCodeMetadata(test1);
+  const res1 = parseSignature(test1);
   assert.ok(res1);
   assert.equal(res1.returnType, 'void');
   assert.equal(res1.parameters.length, 1);
@@ -26,7 +26,7 @@ class Solution {
     }
 }
   `;
-  const res2 = parseLeetCodeMetadata(test2);
+  const res2 = parseSignature(test2);
   assert.ok(res2);
   assert.equal(res2.returnType, 'List<List<Integer>>');
   assert.equal(res2.parameters.length, 2);
@@ -43,7 +43,7 @@ class Solution {
     }
 }
   `;
-  const res3 = parseLeetCodeMetadata(test3);
+  const res3 = parseSignature(test3);
   assert.ok(res3);
   assert.equal(res3.returnType, 'int');
   assert.equal(res3.parameters.length, 1);
@@ -58,7 +58,7 @@ class Solution {
     }
 }
   `;
-  const res4 = parseLeetCodeMetadata(test4);
+  const res4 = parseSignature(test4);
   assert.ok(res4);
   assert.equal(res4.returnType, 'int');
   assert.equal(res4.parameters.length, 1);
@@ -73,7 +73,7 @@ class Solution {
     }
 }
   `;
-  const res5 = parseLeetCodeMetadata(test5);
+  const res5 = parseSignature(test5);
   assert.ok(res5);
   assert.equal(res5.returnType, 'void');
   assert.equal(res5.parameters.length, 1);
@@ -88,7 +88,7 @@ class Solution {
     }
 }
   `;
-  const res6 = parseLeetCodeMetadata(test6);
+  const res6 = parseSignature(test6);
   assert.ok(res6, "542 failed to parse");
   assert.equal(res6.returnType, 'int[][]');
   assert.equal(res6.parameters.length, 1);

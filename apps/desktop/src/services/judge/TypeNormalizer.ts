@@ -34,6 +34,11 @@ export function normalizeByJavaType(value: unknown, javaType: string): unknown {
     // and objects, attempt to parse the string as JSON.
     if (t.startsWith('[') || t.startsWith('{')) {
       try {
+        return JSON.parse(t);
+      } catch {
+        // may use single quotes
+      }
+      try {
         return JSON.parse(t.replace(/'/g, '"'));
       } catch {
         // If parsing fails, fall through and return the raw string
