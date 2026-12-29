@@ -17,15 +17,16 @@ export type {
   ProblemMetadata,
 };
 
-/** Parses pasted problem text. starterCode is the optional Java stub. */
+/** Parses pasted problem text. starter is the Java stub (or saved metadata) for Function mode. */
 export async function parseProblem(
   rawText: string,
   sourceHint?: string,
   onProgress?: (msg: string) => void,
-  starterCode?: string,
+  starter?: string | ProblemMetadata,
+  mode?: ExecutionMode,
 ): Promise<ParsedProblem> {
   if (!rawText?.trim()) throw new Error('Problem statement is empty.');
-  return parseWithAI(rawText, sourceHint, onProgress, starterCode);
+  return parseWithAI(rawText, sourceHint, onProgress, starter, mode);
 }
 
 // Re-export detectPlatform from its own module so existing callers of

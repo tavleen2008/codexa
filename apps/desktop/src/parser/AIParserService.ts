@@ -1,22 +1,23 @@
 import { aiService } from '../services/ai.service.js';
-import { buildMethodSignaturePrompt, buildSemanticExamplePrompt, buildRepairPrompt } from './PromptBuilder.js';
+import { buildSemanticExamplePrompt, buildRepairPrompt } from './PromptBuilder.js';
 import { cleanProblemText } from './TextCleaner.js';
 import { parseWithRegex, RegexParsedData } from './RegexParser.js';
 import { parseSignature } from './signature.js';
 import { structureExample, matchesType } from './structureExample.js';
 import { getCachedParse, setCachedParse, PARSER_VERSION } from './ParserCache.js';
-import type { ParsedProblem, ParsedExample, ProblemMetadata } from './types.js';
-import { normalizeByJavaType } from '../services/judge/TypeNormalizer.js';
+import type { ParsedProblem, ParsedExample, ExecutionMode, ProblemMetadata } from './types.js';
+import { normalizeByJavaType, outputType } from '../services/judge/TypeNormalizer.js';
 
 export async function parseWithAI(
   rawText: string,
   sourceHint = '',
   onProgress?: (msg: string) => void,
-  starterCode = '',
+  starter: string | ProblemMetadata = '',
+  mode: ExecutionMode = starter ? 'interview' : 'competitive',
 ): Promise<ParsedProblem> {
   const cleanedText = cleanProblemText(rawText);
   const { url, model } = aiService.getSettings();
-  const cacheKey = JSON.stringify([rawText, starterCode, sourceHint, url, model]);
+  const cacheKey = JSON.stringify([rawText, starter, mode, sourceHint, url, model]);
 
   onProgress?.('✓ Checking cache...');
   const cached = await getCachedParse(cacheKey);
@@ -26,28 +27,12 @@ export async function parseWithAI(
   const warnings: string[] = [];
   let failed = false;
 
-  // Signature: starter code, then the paste itself, then AI.
-  let metadata = parseSignature(starterCode) ?? parseSignature(cleanedText);
-  if (!metadata) {
-    onProgress?.('⏳ Parsing method signature (AI)...');
-    try {
-      const { system, user } = buildMethodSignaturePrompt(
-        starterCode ? `${cleanedText}\n\n${starterCode}` : cleanedText,
-      );
-      const sig = JSON.parse(await aiService.generateJson(system, user));
-      if (sig?.methodName) {
-        metadata = {
-          className: sig.className || 'Solution',
-          methodName: sig.methodName,
-          returnType: sig.returnType || 'void',
-          parameters: Array.isArray(sig.parameters) ? sig.parameters : [],
-          isStatic: false,
-        };
-      }
-    } catch (err: any) {
-      failed = true;
-      warnings.push(`Method signature AI parsing failed: ${err.message}`);
-    }
+  const metadata =
+    mode === 'interview'
+      ? typeof starter === 'string' ? parseSignature(starter) : starter
+      : undefined;
+  if (mode === 'interview' && !metadata) {
+    throw new Error('Paste the Java starter code (method signature), or switch to Stdin mode.');
   }
 
   const examples: ParsedExample[] = [];
@@ -80,7 +65,7 @@ export async function parseWithAI(
     statement: rawText.trim(),
     constraints: regexData.constraints,
     examples,
-    mode: metadata ? 'interview' : 'competitive',
+    mode,
     metadata,
     confidence: calculateConfidence(regexData, examples, metadata),
     parserVersion: PARSER_VERSION,
@@ -102,9 +87,9 @@ async function structureWithAI(metadata: ProblemMetadata, rawExample: string) {
       input[p.name] = normalizeByJavaType(json.inputs[p.name], p.type);
       if (input[p.name] === undefined) throw new Error(`Missing parameter "${p.name}"`);
     }
-    const expected = normalizeByJavaType(json.expectedOutput, metadata.returnType);
+    const expected = normalizeByJavaType(json.expectedOutput, outputType(metadata));
     // Custom types cannot be checked, known ones must match.
-    if (/^(int|long|double|boolean|char|String)(\[\])*$/.test(metadata.returnType) && !matchesType(expected, metadata.returnType)) {
+    if (/^(int|long|double|boolean|char|String)(\[\])*$/.test(outputType(metadata)) && !matchesType(expected, outputType(metadata))) {
       throw new Error('expectedOutput has the wrong type');
     }
     return { input, expected };

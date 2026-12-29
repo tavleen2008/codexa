@@ -34,7 +34,7 @@ export function normalizeJavaTypeName(type: string): string {
  * Throws if the value cannot be mapped to the given type.
  */
 export function serializeValue(value: unknown, javaType: string): string {
-  const type = normalizeJavaTypeName(javaType);
+  const type = normalizeJavaTypeName(javaType).replace(/ArrayList</g, 'List<');
 
   // Null
   if (value === null || value === undefined) return 'null';

@@ -70,6 +70,12 @@ export function healTestCase(
     }
   }
   
-  const expected = normalizeByJavaType(rawExpected, metadata.returnType);
+  const expected = normalizeByJavaType(rawExpected, outputType(metadata));
   return { input, expected };
+}
+
+/** Type of the value the judge checks: void methods are judged on their first argument. */
+export function outputType(metadata: { parameters: { type: string }[]; returnType: string }): string {
+  const type = metadata.returnType === 'void' ? metadata.parameters[0]?.type ?? 'void' : metadata.returnType;
+  return type.replace(/ArrayList</g, 'List<');
 }

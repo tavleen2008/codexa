@@ -10,11 +10,11 @@ import { getTestCase, getTestCases } from './testCase.service.js';
 import { getStructuredTestCase, getStructuredTestCases } from './structuredTestCase.service.js';
 import type { JudgeResult, RunAllResult, TestCaseRunResult } from './judge/types.js';
 import type { ProblemMetadata, StructuredTestCase } from '../parser/types.js';
-import { generateJavaDriver } from './judge/DriverGenerator.js';
+import { generateJavaDriver, splitOutput } from './judge/DriverGenerator.js';
 import { deserializeOutput } from './judge/TypeDeserializer.js';
 import { compareValues } from './judge/OutputComparator.js';
 import { ComparatorResolver } from './judge/comparator/ComparatorResolver.js';
-import { healTestCase } from './judge/TypeNormalizer.js';
+import { healTestCase, outputType } from './judge/TypeNormalizer.js';
 
 type ProcessResult = {
   stdout: string;
@@ -46,6 +46,10 @@ function getExecutableName(command: 'javac' | 'java'): string {
   return process.platform === 'win32' ? `${command}.exe` : command;
 }
 
+function withImports(code: string): string {
+  return /^\s*package\s/m.test(code) ? code : `import java.util.*; ${code}`;
+}
+
 function normalizeOutput(value: string): string {
   return value.replace(/\r\n/g, '\n').trim();
 }
@@ -54,7 +58,6 @@ function runProcess(command: 'javac' | 'java', args: string[], cwd: string, time
   return new Promise((resolve) => {
     const child = spawn(getExecutableName(command), args, {
       cwd,
-      shell: process.platform === 'win32',
       env: process.env
     });
 
@@ -76,7 +79,11 @@ function runProcess(command: 'javac' | 'java', args: string[], cwd: string, time
 
     const timer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGTERM');
+        if (process.platform === 'win32' && child.pid) {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F']);
+        } else {
+          child.kill('SIGKILL');
+        }
       }
       finish({
         stdout,
@@ -179,13 +186,13 @@ async function runInterviewTestCase(
     return createResult({ runtimeError: true, output: runResult.stdout, errors: runResult.stderr || 'The program exited with a runtime error.', executionTime, exitCode: runResult.exitCode ?? 1 });
   }
 
-  const actual = deserializeOutput(runResult.stdout, metadata.returnType);
+  const actual = deserializeOutput(splitOutput(runResult.stdout).answer, outputType(metadata));
   const expected = testCase.expected;
-  const comparison = compareValues(actual, expected, metadata.returnType);
+  const comparison = compareValues(actual, expected, outputType(metadata));
 
   return createResult({
     success: comparison.passed,
-    output: normalizeOutput(runResult.stdout),
+    output: normalizeOutput(splitOutput(runResult.stdout).shown),
     errors: comparison.passed ? '' : comparison.reason,
     executionTime,
     exitCode: 0,
@@ -326,7 +333,7 @@ async function runInterviewAll(
 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codexa-java-'));
   try {
-    await fs.writeFile(path.join(tempDir, 'Solution.java'), solution.code, 'utf8');
+    await fs.writeFile(path.join(tempDir, 'Solution.java'), withImports(solution.code), 'utf8');
 
     // First pass: write driver files for the first test case to get helpers in place, then compile everything
     const firstCase: StructuredTestCase = healTestCase(structuredCases[0].inputJson, structuredCases[0].expectedJson, metadata);
@@ -381,12 +388,12 @@ async function runInterviewAll(
         result = createResult({ runtimeError: true, output: runResult.stdout, errors: runResult.stderr || 'The program exited with a runtime error.', executionTime, exitCode: runResult.exitCode ?? 1 });
       } else {
         console.log(`[Interview] Comparing output`);
-        const actual = deserializeOutput(runResult.stdout, metadata.returnType);
+        const actual = deserializeOutput(splitOutput(runResult.stdout).answer, outputType(metadata));
         const expected = testCase.expected;
-        const comparison = compareValues(actual, expected, metadata.returnType);
+        const comparison = compareValues(actual, expected, outputType(metadata));
         result = createResult({
           success: comparison.passed,
-          output: normalizeOutput(runResult.stdout),
+          output: normalizeOutput(splitOutput(runResult.stdout).shown),
           errors: comparison.passed ? '' : comparison.reason,
           executionTime,
           exitCode: 0,
@@ -438,7 +445,7 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<T
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codexa-java-'));
 
     try {
-      await fs.writeFile(path.join(tempDir, 'Solution.java'), solution.code, 'utf8');
+      await fs.writeFile(path.join(tempDir, 'Solution.java'), problem.mode === 'interview' ? withImports(solution.code) : solution.code, 'utf8');
 
       // ── Interview Mode ──────────────────────────────────────────────────────
       if (problem.mode === 'interview') {
@@ -506,13 +513,13 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<T
         }
 
         console.log(`[Interview] Comparing output`);
-        const actual = deserializeOutput(runResult.stdout, metadata.returnType);
+        const actual = deserializeOutput(splitOutput(runResult.stdout).answer, outputType(metadata));
         const expected = testCase.expected;
-        const comparison = compareValues(actual, expected, metadata.returnType);
+        const comparison = compareValues(actual, expected, outputType(metadata));
 
         return asTestResult(testCaseId ?? -1, formattedInput, formattedExpected, createResult({
           success: comparison.passed,
-          output: normalizeOutput(runResult.stdout),
+          output: normalizeOutput(splitOutput(runResult.stdout).shown),
           errors: comparison.passed ? '' : comparison.reason,
           executionTime,
           exitCode: 0,

@@ -1,7 +1,7 @@
 import type { ParsedProblem } from './types.js';
 
 // Global constants
-export const PARSER_VERSION = 'v4';
+export const PARSER_VERSION = 'v5';
 
 // L1 Cache: In-memory map for instant lookups
 const memoryCache = new Map<string, ParsedProblem>();

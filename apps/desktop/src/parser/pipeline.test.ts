@@ -39,7 +39,8 @@ test('full paste with starter code needs no AI and loses no text', async () => {
 
 test('failed parses are not cached', async () => {
   store.clear();
-  const p = await parseProblem(PASTE + '\nextra');
+  const p = await parseProblem(PASTE + '\nextra', '', undefined,
+    'public int[] twoSum(String nums, int target) {}');
   assert.ok(p.warnings.length > 0);
   assert.equal(store.size, 0);
 });
@@ -55,4 +56,16 @@ test('in-place output "k, nums = [...]" keeps the returned k', async () => {
     'public int removeDuplicates(int[] nums) {}');
   assert.deepEqual(p.examples[0].structuredInput, { nums: [1, 1, 2] });
   assert.equal(p.examples[0].structuredExpected, 2);
+});
+
+test('function mode needs a signature; stdin mode never looks for one', async () => {
+  await assert.rejects(parseProblem(PASTE, '', undefined, '', 'interview'), /starter code/);
+  const p = await parseProblem(PASTE, '', undefined, STUB, 'competitive');
+  assert.equal(p.metadata, undefined);
+});
+
+test('void method is judged on its first argument; public is optional', async () => {
+  const p = await parseProblem('Rotate\nInput: nums = [1,2,3], k = 1\nOutput: [3,1,2]', '', undefined,
+    'void rotate(int[] nums, int k) {}');
+  assert.deepEqual(p.examples[0].structuredExpected, [3, 1, 2]);
 });

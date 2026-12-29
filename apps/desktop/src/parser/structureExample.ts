@@ -1,4 +1,4 @@
-import { normalizeByJavaType } from '../services/judge/TypeNormalizer.js';
+import { normalizeByJavaType, outputType } from '../services/judge/TypeNormalizer.js';
 import type { ProblemMetadata } from './types.js';
 
 /** True only if the value really has the shape of the Java type. */
@@ -42,7 +42,10 @@ export function structureExample(input: string, output: string, metadata: Proble
   }
   // In-place problems print "2, nums = [1,2,_]". The judge only checks the
   // returned value, so keep the number before the comma.
+  const type = outputType(metadata);
+  // void methods often print "nums = [...]"
+  const shown = output.replace(new RegExp(`^\\s*${metadata.parameters[0]?.name}\\s*=\\s*`), '');
   const inPlace = metadata.returnType === 'int' ? /^\s*(-?\d+)\s*,\s*[A-Za-z_]\w*\s*=\s*\[/.exec(output) : null;
-  const expected = convert(inPlace ? inPlace[1] : output, metadata.returnType);
+  const expected = convert(inPlace ? inPlace[1] : shown, type);
   return expected === undefined ? undefined : { input: inputs, expected };
 }

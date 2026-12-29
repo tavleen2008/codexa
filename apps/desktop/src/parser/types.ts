@@ -126,7 +126,7 @@ export interface ParsedProblem {
   /**
    * Identifies the parser engine and schema version used.
    */
-  parserVersion: 'v4';
+  parserVersion: 'v5';
   /**
    * Non-fatal warnings generated during parsing (e.g. malformed examples skipped during partial recovery).
    */

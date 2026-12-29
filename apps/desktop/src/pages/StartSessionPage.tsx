@@ -44,6 +44,9 @@ export function StartSessionPage() {
   const [statement, setStatement] = useState('');
   const [url, setUrl] = useState('');
   const [starterCode, setStarterCode] = useState('');
+  const [chosenMode, setChosenMode] = useState<'interview' | 'competitive' | null>(null);
+  // An explicit click wins; otherwise the URL decides.
+  const mode = chosenMode ?? (/codeforces\.com|atcoder\.jp/i.test(url) ? 'competitive' : 'interview');
   const [isParsing, setIsParsing] = useState(false);
   const [parseProgress, setParseProgress] = useState('');
   const [toast, setToast] = useState<{message: string, type: 'success' | 'error'} | null>(null);
@@ -78,7 +81,7 @@ export function StartSessionPage() {
     try {
       parsed = await parseProblem(statement, url.trim(), (msg) => {
         setParseProgress(msg);
-      }, starterCode.trim());
+      }, mode === 'interview' ? starterCode.trim() : '', mode);
     } catch (error: any) {
       console.error(error);
       showToast(`Parsing failed: ${error.message}`, 'error');
@@ -222,8 +225,18 @@ export function StartSessionPage() {
           </div>
         </div>
 
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant={mode === 'interview' ? undefined : 'outline'} onClick={() => setChosenMode('interview')}>
+            Function (LeetCode/GFG)
+          </Button>
+          <Button size="sm" variant={mode === 'competitive' ? undefined : 'outline'} onClick={() => setChosenMode('competitive')}>
+            Stdin (Codeforces/AtCoder)
+          </Button>
+        </div>
+
+        {mode === 'interview' && (
         <div className="flex flex-col gap-2">
-          <label className="text-sm font-medium text-primary">Starter Code <span className="text-muted font-normal">(Optional, Java)</span></label>
+          <label className="text-sm font-medium text-primary">Starter Code <span className="text-muted font-normal">(Required, Java)</span></label>
           <Textarea
             placeholder="class Solution { public int[] twoSum(int[] nums, int target) { } }"
             className="h-28 resize-y font-mono text-sm"
@@ -232,6 +245,7 @@ export function StartSessionPage() {
             spellCheck={false}
           />
         </div>
+        )}
 
         <div className="flex flex-col gap-2">
           <label className="text-sm font-medium text-primary">Source URL <span className="text-muted font-normal">(Optional)</span></label>

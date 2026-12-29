@@ -6,7 +6,7 @@ import type { ProblemMetadata, ProblemParameter } from './types.js';
  */
 const KNOWN_JAVA_TYPES = new Set([
   'int', 'long', 'double', 'float', 'boolean', 'char', 'byte', 'short',
-  'String', 'void',
+  'String', 'void', 'Integer', 'Long', 'Boolean', 'Double',
   'int[]', 'long[]', 'double[]', 'char[]', 'String[]', 'boolean[]',
   'int[][]', 'char[][]', 'String[][]',
   'List', 'ArrayList', 'TreeNode', 'ListNode', 'Interval',
@@ -80,8 +80,9 @@ export function parseSignature(rawText: string): ProblemMetadata | undefined {
   try {
     // Match: public [static] ReturnType methodName(params...)
     // ReturnType can be: int, int[], List<Integer>, etc.
+    // "public" is optional (GFG stubs often omit it).
     const sigRe =
-      /public\s+(static\s+)?((?:[A-Za-z_][\w<>\[\],\s]*?))\s+([a-z][a-zA-Z0-9_]*)\s*\(([^)]*)\)\s*\{/g;
+      /(?:(?:public|protected)\s+)?(static\s+)?\b([A-Za-z_]\w*(?:\s*<[\w<>\[\],\s]*>)?(?:\s*\[\s*\])*)\s+([a-z]\w*)\s*\(([^)]*)\)\s*\{/g;
 
     let best: ProblemMetadata | undefined;
     let m: RegExpExecArray | null;

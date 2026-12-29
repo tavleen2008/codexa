@@ -249,7 +249,7 @@ Output format MUST be valid JSON with the following structure:
   "content": "The markdown content containing the following sections:\\n\\n# Pattern\\n...\\n\\n# Core Idea\\n...\\n\\n# Intuition\\n...\\n\\n# Approach\\n(Use bullet points)\\n\\n# Key Observation\\n...\\n\\n# Related Patterns\\n..."
 }`;
 
-    const userMessage = `Problem: ${data.problem.title}\n\nDescription:\n${data.problem.description}`;
+    const userMessage = `Problem: ${data.problem.title}\n\nDescription:\n${data.problem.statement}`;
 
     try {
       const settings = aiService.getSettings();
@@ -456,7 +456,7 @@ Output format MUST be valid JSON with the following structure:
     try {
       parsed = await parseProblem(data.problem.statement, undefined, (msg) => {
         setImportProgress(msg);
-      });
+      }, '', 'competitive');
     } catch (error: any) {
       showToast(`Parsing failed: ${error.message}`, 'error');
       setIsImporting(false);

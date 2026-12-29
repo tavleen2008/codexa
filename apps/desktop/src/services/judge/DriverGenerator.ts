@@ -1,3 +1,4 @@
+import { outputType } from './TypeNormalizer.js';
 /**
  * DriverGenerator.ts — Generates Runner.java and all required helper source
  * files from problem metadata and a structured test case.
@@ -30,12 +31,26 @@ import { getRequiredBuilderSources } from './BuilderRegistry.js';
  * @param testCase  - Structured test case with typed JSON inputs
  * @returns DriverOutput with files map and execution metadata
  */
+export const RESULT_MARKER = '__CODEXA_RESULT__';
+
+/** Splits Runner stdout into the judged answer and what the user should see. */
+export function splitOutput(stdout: string): { answer: string; shown: string } {
+  const at = stdout.lastIndexOf(RESULT_MARKER);
+  if (at === -1) return { answer: stdout, shown: stdout };
+  const answer = stdout.slice(at + RESULT_MARKER.length);
+  const logs = stdout.slice(0, at);
+  return { answer, shown: logs ? `${logs.trimEnd()}\n${answer}` : answer };
+}
+
+/**
+ * Generate Runner.java.
+ */
 export function generateJavaDriver(
   metadata: ProblemMetadata,
   testCase: StructuredTestCase,
 ): DriverOutput {
   const { className, methodName, isStatic } = metadata;
-  const returnType = normalizeJavaTypeName(metadata.returnType);
+  const returnType = normalizeJavaTypeName(outputType(metadata));
   const parameters = metadata.parameters.map((p) => ({ ...p, type: normalizeJavaTypeName(p.type) }));
 
   // Serialize each parameter to a Java variable declaration
@@ -48,7 +63,15 @@ export function generateJavaDriver(
     : `new ${className}().${methodName}(${argList})`;
 
   // Determine how to print the result based on return type
-  const printStatement = buildPrintStatement(callExpr, returnType);
+  // Call first, then print a marker, so the user's own prints stay separate.
+  const isVoid = metadata.returnType === 'void';
+  const call = isVoid ? `${callExpr};` : `var codexaResult = ${callExpr};`;
+  const value = isVoid ? parameters[0]?.name : 'codexaResult';
+  const printStatement = [
+    call,
+    `System.out.print("${RESULT_MARKER}");`,
+    value ? buildPrintStatement(value, returnType) : '',
+  ].join('\n        ');
 
   // Determine required imports
   const imports = buildImports(parameters, returnType);
