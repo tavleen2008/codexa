@@ -1,24 +1,24 @@
-import { eq } from 'drizzle-orm';
+import { eq, desc, ne } from 'drizzle-orm';
 import { db } from '../database/db.js';
-import { notes } from '../database/schema.js';
-import type { Note } from '../database/schema.js';
+import { notes, problems } from '../database/schema.js';
+import type { Note, Problem } from '../database/schema.js';
 
-export function getNote(sessionId: number): Note | undefined {
+export function getNote(problemId: number): Note | undefined {
   return db
     .select()
     .from(notes)
-    .where(eq(notes.sessionId, sessionId))
+    .where(eq(notes.problemId, problemId))
     .get();
 }
 
-export function saveNote(sessionId: number, content: string): Note {
-  const existing = getNote(sessionId);
+export function saveNote(problemId: number, title: string, content: string): Note {
+  const existing = getNote(problemId);
 
   if (existing) {
     const [updated] = db
       .update(notes)
-      .set({ content })
-      .where(eq(notes.sessionId, sessionId))
+      .set({ title, content, updatedAt: new Date() })
+      .where(eq(notes.problemId, problemId))
       .returning()
       .all();
     return updated;
@@ -26,8 +26,21 @@ export function saveNote(sessionId: number, content: string): Note {
 
   const [created] = db
     .insert(notes)
-    .values({ sessionId, content })
+    .values({ problemId, title, content })
     .returning()
     .all();
   return created;
+}
+
+export function getAllNotes(): { note: Note; problem: Problem }[] {
+  return db
+    .select({
+      note: notes,
+      problem: problems
+    })
+    .from(notes)
+    .innerJoin(problems, eq(notes.problemId, problems.id))
+    .where(ne(notes.content, ''))
+    .orderBy(desc(notes.updatedAt))
+    .all();
 }

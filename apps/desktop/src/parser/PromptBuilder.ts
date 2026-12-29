@@ -1,9 +1,18 @@
 import type { ProblemMetadata } from './types.js';
 
 export function buildMethodSignaturePrompt(rawProblem: string): { system: string; user: string } {
-  const system = `You are a highly capable competitive programming problem parser.
+const system = `You are a highly capable competitive programming problem parser.
 Your ONLY task is to extract the method signature into a strictly formatted JSON object.
 Do not extract examples. Do not explain the algorithm.
+
+CRITICAL RULES:
+1. You MUST preserve the EXACT Java types from the problem description's official Java snippet.
+2. DO NOT convert Java arrays into Collections.
+   - e.g., int[][] MUST remain int[][] (never convert to List<List<Integer>>)
+   - e.g., char[][] MUST remain char[][]
+   - e.g., int[] MUST remain int[]
+   - e.g., String[] MUST remain String[]
+3. Only output List<T> if the original Java signature explicitly uses List.
 
 If the problem does not provide a method signature (e.g. Codeforces competitive programming), return null.
 

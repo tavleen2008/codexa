@@ -9,7 +9,8 @@ contextBridge.exposeInMainWorld('codexa', {
     update: (id: number, input: any) => ipcRenderer.invoke('problem:update', id, input),
     delete: (id: number) => ipcRenderer.invoke('problem:delete', id),
     getFavorites: () => ipcRenderer.invoke('problem:getFavorites'),
-    setFavorite: (id: number, isFavorite: boolean) => ipcRenderer.invoke('problem:setFavorite', id, isFavorite)
+    setFavorite: (id: number, isFavorite: boolean) => ipcRenderer.invoke('problem:setFavorite', id, isFavorite),
+    getRecent: (limit: number) => ipcRenderer.invoke('problem:getRecent', limit)
   },
   session: {
     create: (problemId: number, language: string) => ipcRenderer.invoke('session:create', problemId, language),
@@ -25,8 +26,9 @@ contextBridge.exposeInMainWorld('codexa', {
     save: (sessionId: number, code: string) => ipcRenderer.invoke('solution:save', sessionId, code),
   },
   notes: {
-    get: (sessionId: number) => ipcRenderer.invoke('notes:get', sessionId),
-    save: (sessionId: number, content: string) => ipcRenderer.invoke('notes:save', sessionId, content),
+    get: (problemId: number) => ipcRenderer.invoke('notes:get', problemId),
+    save: (problemId: number, title: string, content: string) => ipcRenderer.invoke('notes:save', problemId, title, content),
+    getAll: () => ipcRenderer.invoke('notes:getAll'),
   },
   judge: {
     run: (sessionId: number, testCaseId?: number) => ipcRenderer.invoke('judge:run', sessionId, testCaseId),

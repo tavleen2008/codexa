@@ -39,6 +39,12 @@ export function getWorkspace(sessionId: number): WorkspaceData | undefined {
 
   if (!problem) return undefined; // Should never happen with FK cascade
 
+  // Stamp the problem so the Recent page can be ordered by lastOpenedAt.
+  db.update(problems)
+    .set({ lastOpenedAt: new Date() })
+    .where(eq(problems.id, problem.id))
+    .run();
+
   const solution = db
     .select()
     .from(solutions)
@@ -48,7 +54,7 @@ export function getWorkspace(sessionId: number): WorkspaceData | undefined {
   const note = db
     .select()
     .from(notes)
-    .where(eq(notes.sessionId, sessionId))
+    .where(eq(notes.problemId, problem.id))
     .get() ?? null;
 
   const testCasesData = db

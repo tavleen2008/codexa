@@ -71,6 +71,13 @@ export const problems = sqliteTable('problems', {
   updatedAt: integer('updated_at', { mode: 'timestamp' })
     .notNull()
     .$defaultFn(() => new Date()),
+
+  /**
+   * Unix timestamp of the last time any workspace for this problem was opened.
+   * Updated every time getWorkspace() is called. Used to drive the Recent page.
+   */
+  lastOpenedAt: integer('last_opened_at', { mode: 'timestamp' })
+    .$defaultFn(() => new Date()),
 });
 
 // ---------------------------------------------------------------------------
@@ -128,17 +135,24 @@ export const solutions = sqliteTable('solutions', {
 // Stores the user's markdown notes for a session.  Separate from solutions
 // so notes can be updated independently (e.g. during AI review).
 // ---------------------------------------------------------------------------
-export const notes = sqliteTable('notes', {
-  /** Auto-incrementing primary key. */
+export const oldNotes = sqliteTable('notes_old', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-
-  /** Foreign key → sessions.id.  One notes record per session. */
   sessionId: integer('session_id')
     .notNull()
     .references(() => sessions.id, { onDelete: 'cascade' }),
-
-  /** Markdown content of the notes.  Empty string when no notes exist. */
   content: text('content').notNull().default(''),
+});
+
+export const notes = sqliteTable('notes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  problemId: integer('problem_id')
+    .notNull()
+    .references(() => problems.id, { onDelete: 'cascade' }),
+  title: text('title').notNull().default(''),
+  content: text('content').notNull().default(''),
+  updatedAt: integer('updated_at', { mode: 'timestamp' })
+    .notNull()
+    .$defaultFn(() => new Date()),
 });
 
 // ---------------------------------------------------------------------------

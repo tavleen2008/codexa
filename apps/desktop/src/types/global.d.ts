@@ -27,6 +27,7 @@ declare global {
         delete: (id: number) => Promise<boolean>;
         getFavorites: () => Promise<Problem[]>;
         setFavorite: (id: number, isFavorite: boolean) => Promise<Problem | undefined>;
+        getRecent: (limit: number) => Promise<Problem[]>;
       };
       session: {
         create: (problemId: number, language: string) => Promise<Session>;
@@ -43,8 +44,9 @@ declare global {
         save: (sessionId: number, code: string) => Promise<Solution>;
       };
       notes: {
-        get: (sessionId: number) => Promise<Note | undefined>;
-        save: (sessionId: number, content: string) => Promise<Note>;
+        get: (problemId: number) => Promise<Note | undefined>;
+        save: (problemId: number, title: string, content: string) => Promise<Note>;
+        getAll: () => Promise<{ note: Note; problem: Problem }[]>;
       };
       judge: {
         run: (sessionId: number, testCaseId?: number) => Promise<JudgeResult>;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus, CheckCircle2, Circle, Loader2, Trash } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Play, Sparkles, Copy, ExternalLink, ChevronDown, ChevronRight, Pin, MoreVertical, Star, X, Plus, CheckCircle2, Circle, Loader2, Trash, FileText } from 'lucide-react';
 import MonacoEditor from '@monaco-editor/react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { TestCase, StructuredTestCaseRow } from '../database/schema.js';
@@ -16,6 +16,7 @@ import { parseProblem } from '../parser/index';
 import { reviewService } from '../review/ReviewService';
 import { ReviewError } from '../review/ReviewTypes';
 import type { AIReview, ReviewTiming } from '../review/ReviewTypes';
+import { aiService } from '../services/ai.service';
 
 // ---------------------------------------------------------------------------
 // TestCaseEditor — Monaco-backed editor with a manual Save button
@@ -67,13 +68,14 @@ function TestCaseEditor({ value, onSave }: { value: string; onSave: (val: string
 export function WorkspacePage() {
   const navigate = useNavigate();
   const { sessionId } = useParams<{ sessionId: string }>();
+  const [searchParams] = useSearchParams();
   const [statementCollapsed, setStatementCollapsed] = useState(false);
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [testCases, setTestCases] = useState<TestCase[]>([]);
   const [structuredTestCases, setStructuredTestCases] = useState<StructuredTestCaseRow[]>([]);
   const [selectedTestCaseId, setSelectedTestCaseId] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState('testcases');
+  const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'testcases');
   const [judgeResult, setJudgeResult] = useState<any>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -87,8 +89,10 @@ export function WorkspacePage() {
 
   // Managed here so autosave can read it without structural changes.
   const [code, setCode] = useState('');
+  const [notesTitle, setNotesTitle] = useState('');
   const [notesText, setNotesText] = useState('');
   const [notesStatus, setNotesStatus] = useState<'idle' | 'saving'>('idle');
+  const [isGeneratingNotes, setIsGeneratingNotes] = useState(false);
 
   type SaveStatus = 'unsaved' | 'saving' | 'saved';
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
@@ -118,6 +122,7 @@ export function WorkspacePage() {
         : null;
 
       setCode(savedCode || starterCode || '');
+      setNotesTitle(workspaceData?.notes?.title ?? '');
       setNotesText(workspaceData?.notes?.content ?? '');
 
       const tcs = workspaceData?.testCases || [];
@@ -187,20 +192,108 @@ export function WorkspacePage() {
   }, [save]);
 
   // -------------------------------------------------------------------------
-  // Notes save
+  // Notes auto-save
   // -------------------------------------------------------------------------
-  const handleSaveNotes = useCallback(async () => {
-    if (!sessionId) return;
+  const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const saveNotes = useCallback(async (currentTitle: string, currentText: string) => {
+    if (!data?.problem?.id) return;
     setNotesStatus('saving');
     try {
-      await window.codexa.notes.save(Number(sessionId), notesText);
-      showToast('Notes saved', 'success');
+      await window.codexa.notes.save(data.problem.id, currentTitle, currentText);
+      // Optional: showToast('Notes saved', 'success'); (Silent autosave is preferred)
     } catch {
       showToast('Failed to save notes', 'error');
     } finally {
       setNotesStatus('idle');
     }
-  }, [sessionId, notesText, showToast]);
+  }, [data?.problem?.id, showToast]);
+
+  const handleNotesTitleChange = useCallback((newTitle: string) => {
+    setNotesTitle(newTitle);
+    if (notesTimer.current) clearTimeout(notesTimer.current);
+    notesTimer.current = setTimeout(() => saveNotes(newTitle, notesText), 1500);
+  }, [saveNotes, notesText]);
+
+  const handleNotesTextChange = useCallback((newText: string) => {
+    setNotesText(newText);
+    if (notesTimer.current) clearTimeout(notesTimer.current);
+    notesTimer.current = setTimeout(() => saveNotes(notesTitle, newText), 1500);
+  }, [saveNotes, notesTitle]);
+
+  const handleGenerateAINotes = async () => {
+    if (!data?.problem) return;
+    
+    let action = 'replace';
+    if (notesText.trim() !== '') {
+      const choice = window.prompt("Notes already exist. Type 'replace' to overwrite, 'append' to add to the bottom, or 'cancel' to abort.", "cancel");
+      if (!choice || choice.toLowerCase() === 'cancel') return;
+      if (choice.toLowerCase() === 'append') action = 'append';
+      else if (choice.toLowerCase() === 'replace') action = 'replace';
+      else return;
+    }
+
+    setIsGeneratingNotes(true);
+    const systemPrompt = `You are an expert technical interviewer and DSA coach. Generate structured revision notes for the given problem.
+
+The purpose of these notes is quick revision (2-3 minutes). Keep them extremely dense, concise, and easy to skim.
+
+Format requirements:
+- Use short bullet points for the Approach section.
+- Avoid long paragraphs. Use short sentences.
+- Do NOT generate: Time/Space Complexity, Code Review, Common Mistakes, Correctness Analysis.
+
+Output format MUST be valid JSON with the following structure:
+{
+  "title": "A short, descriptive title for the note (e.g. 'Sudoku Validation using Hash Sets')",
+  "content": "The markdown content containing the following sections:\\n\\n# Pattern\\n...\\n\\n# Core Idea\\n...\\n\\n# Intuition\\n...\\n\\n# Approach\\n(Use bullet points)\\n\\n# Key Observation\\n...\\n\\n# Related Patterns\\n..."
+}`;
+
+    const userMessage = `Problem: ${data.problem.title}\n\nDescription:\n${data.problem.description}`;
+
+    try {
+      const settings = aiService.getSettings();
+      const response = await fetch(settings.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: settings.model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userMessage },
+          ],
+          temperature: 0.2,
+          max_tokens: 600,
+          response_format: { type: 'json_object' }
+        }),
+      });
+
+      if (!response.ok) throw new Error(`AI Request Failed: ${response.status}`);
+      const resData = await response.json();
+      const content = resData.choices?.[0]?.message?.content;
+      if (!content) throw new Error('AI returned empty response.');
+
+      let parsed;
+      try {
+        parsed = JSON.parse(content);
+      } catch (e) {
+        const match = content.match(/```json\n([\s\S]*?)\n```/);
+        if (match) parsed = JSON.parse(match[1]);
+        else throw new Error('Failed to parse AI response as JSON.');
+      }
+
+      if (parsed.title && (notesTitle.trim() === '' || action === 'replace')) {
+        handleNotesTitleChange(parsed.title);
+      }
+      
+      const newText = action === 'append' ? `${notesText}\n\n${parsed.content}` : parsed.content;
+      handleNotesTextChange(newText);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to generate notes', 'error');
+    } finally {
+      setIsGeneratingNotes(false);
+    }
+  };
 
   // -------------------------------------------------------------------------
   // Run
@@ -866,24 +959,51 @@ export function WorkspacePage() {
                 </TabsContent>
 
                 {/* ── Notes ── */}
-                <TabsContent value="notes" className="h-full m-0 overflow-hidden flex flex-col">
-                  <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-border/50 shrink-0">
-                    <span className="text-xs font-medium text-secondary">Notes</span>
-                    <Button
-                      variant="outline" size="sm"
-                      onClick={handleSaveNotes}
-                      disabled={notesStatus === 'saving'}
-                      className="h-7 text-xs bg-surface hover:bg-surface-elevated"
-                    >
-                      {notesStatus === 'saving' ? 'Saving...' : 'Save Notes'}
-                    </Button>
+                <TabsContent value="notes" className="h-full m-0 overflow-hidden flex flex-col bg-background">
+                  <div className="flex flex-col border-b border-border/50 shrink-0 px-4 py-3 bg-surface">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-medium text-secondary flex items-center gap-2">
+                        <FileText className="w-4 h-4" /> Notes
+                        {notesStatus === 'saving' && <span className="text-[10px] text-muted animate-pulse">Saving...</span>}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Note Title (e.g. Multi Source BFS)"
+                      value={notesTitle}
+                      onChange={(e) => handleNotesTitleChange(e.target.value)}
+                      className="bg-transparent text-lg font-semibold text-primary outline-none placeholder:text-muted/50"
+                    />
                   </div>
-                  <textarea
-                    className="flex-1 w-full bg-transparent resize-none outline-none text-sm text-secondary placeholder:text-muted px-4 py-3"
-                    placeholder="Write your notes for this problem here... (Markdown supported)"
-                    value={notesText}
-                    onChange={(e) => setNotesText(e.target.value)}
-                  />
+                  <div className="flex-1 relative flex flex-col">
+                    <textarea
+                      className="flex-1 w-full bg-transparent resize-none outline-none text-sm text-secondary placeholder:text-muted/50 px-4 py-4"
+                      placeholder="Write your notes for this problem here... (Markdown supported)"
+                      value={notesText}
+                      onChange={(e) => handleNotesTextChange(e.target.value)}
+                    />
+                    <div className="absolute bottom-4 right-4">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={handleGenerateAINotes}
+                        disabled={isGeneratingNotes}
+                        className="shadow-md bg-surface-elevated border border-border/50 hover:bg-surface-elevated/80"
+                      >
+                        {isGeneratingNotes ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                            Generating interview notes...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-4 h-4 mr-2 text-indigo-400" />
+                            {notesText.trim() !== '' ? '↻ Regenerate' : 'Generate AI Notes'}
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
                 </TabsContent>
 
               </div>

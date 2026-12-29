@@ -6,7 +6,7 @@
  * never from React renderer code.
  */
 
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, isNotNull } from 'drizzle-orm';
 import { db } from '../database/db.js';
 import { problems } from '../database/schema.js';
 import type { NewProblem, Problem } from '../database/schema.js';
@@ -50,6 +50,22 @@ export function getFavoriteProblems(): Problem[] {
     .from(problems)
     .where(eq(problems.isFavorite, true))
     .orderBy(desc(problems.updatedAt))
+    .all();
+}
+
+/**
+ * Returns up to `limit` problems ordered by their last_opened_at timestamp
+ * descending (most recently opened first). Problems that have never been opened
+ * (null last_opened_at) are excluded.
+ */
+export function getRecentProblems(limit = 50): Problem[] {
+  const safeLimit = Math.min(Math.max(Math.trunc(limit) || 50, 1), 200);
+  return db
+    .select()
+    .from(problems)
+    .where(isNotNull(problems.lastOpenedAt))
+    .orderBy(desc(problems.lastOpenedAt))
+    .limit(safeLimit)
     .all();
 }
 

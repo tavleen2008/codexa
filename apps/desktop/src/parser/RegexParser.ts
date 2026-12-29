@@ -1,4 +1,4 @@
-import { detectPlatform } from './index.js';
+import { detectPlatform } from './detectPlatform.js';
 import type { Difficulty } from './types.js';
 
 export interface RegexParsedData {
@@ -61,20 +61,162 @@ function extractConstraints(text: string): string[] {
   return constraints;
 }
 
-function extractExamples(text: string): Array<{ input: string; output: string; explanation: string }> {
-  const examples: Array<{ input: string; output: string; explanation: string }> = [];
-  
-  // A generic matcher for "Input: ... Output: ... Explanation: ..."
-  // This is a naive regex and serves primarily as a fallback or for simple validation.
-  const exampleRegex = /Input:\s*(.*?)\s*Output:\s*(.*?)\s*(?:Explanation:\s*(.*?))?(?=(?:\n\s*Example \d+:|\n\s*Constraints:|$))/gis;
+/**
+ * Extracts all Input / Output pairs from a raw problem statement.
+ *
+ * Algorithm – two phases:
+ *
+ * Phase 1 – Tokenise: walk the text line-by-line and tag every recognised
+ *   section heading (Input, Output, Explanation, and hard-stop headings such
+ *   as Constraints / Note / Follow up / Hint).  Each token records the byte
+ *   offset where the heading starts and where the body content begins.
+ *   Inline values ("Input: 42") are captured alongside block values.
+ *
+ * Phase 2 – State machine: walk the ordered token list and pair
+ *   Input → Output → (optional) Explanation.  Value boundaries are derived
+ *   from token positions, so no nested lookahead regex is required and the
+ *   algorithm works regardless of whether examples are labelled ("Example 1:")
+ *   or bare.
+ *
+ * Design decisions:
+ *  - "Input" without a colon is accepted when it stands alone on a line.
+ *  - "Sample Input" / "Sample Output" are treated identically to "Input" / "Output".
+ *  - Explanation is stripped only when "Explanation" appears as a section
+ *    heading on its own line — not when the word appears in prose.
+ *  - Numeric or trivially short values are NOT discarded: "Input: 1 / Output: 1"
+ *    is perfectly valid.  Context (the token structure) naturally prevents
+ *    out-of-block text from being ingested.
+ */
+export function extractExamples(text: string): Array<{ input: string; output: string; explanation: string }> {
+  // ── Heading regexes (each tested against one complete line) ──────────────
+  //
+  // A heading line must consist of ONLY the keyword (plus optional "Sample "
+  // prefix, optional trailing digit(s), and an optional colon).  This avoids
+  // false matches for prose such as "The input is an array…" or
+  // "Input format:".
+  //
+  // Capture group 1 (when present and non-empty): an inline value that
+  // appears on the same line as the heading, e.g. "Input: 42".
 
-  let match;
-  while ((match = exampleRegex.exec(text)) !== null) {
-    examples.push({
-      input: match[1]?.trim() || '',
-      output: match[2]?.trim() || '',
-      explanation: match[3]?.trim() || '',
-    });
+  /** Matches: Input / Input: / Input 1: / Sample Input / Sample Input: / … */
+  const INPUT_LINE_RE  = /^[ \t]*(?:sample\s+)?input(?:\s*\d+)?\s*(?::\s*(.*?))?[ \t]*$/i;
+  /** Matches: Output / Output: / Output 1: / Sample Output / Sample Output: / … */
+  const OUTPUT_LINE_RE = /^[ \t]*(?:sample\s+)?output(?:\s*\d+)?\s*(?::\s*(.*?))?[ \t]*$/i;
+  /** Matches: Explanation / Explanation: (standalone heading only) */
+  const EXPL_LINE_RE   = /^[ \t]*explanations?\s*(?::\s*)?[ \t]*$/i;
+  /** Matches: Example 1: / Example 2: / Test Case 1: etc. — label-only lines */
+  const EXAMPLE_LABEL_RE = /^[ \t]*(?:example|test\s*case|sample)\s*#?\d+\s*:?[ \t]*$/i;
+  /**
+   * Hard-stop headings — output/input values must not bleed past these.
+   * Listed as a union so it is easy to extend.
+   */
+  const STOP_LINE_RE   = /^[ \t]*(?:constraints?|notes?|follow[\s\-]?up|hints?|complexity|approach|algorithm|related(?:\s+problems?)?|see\s+also|references?)\s*:?[ \t]*$/i;
+
+  // ── Phase 1: tokenise ─────────────────────────────────────────────────────
+
+  interface Token {
+    kind: 'input' | 'output' | 'explanation' | 'stop';
+    /** Byte offset of the first character of the heading line. */
+    headingStart: number;
+    /** Byte offset of the first character of the body (line after heading). */
+    valueStart: number;
+    /**
+     * Set when the value is on the same line as the heading, e.g. "Input: 42".
+     * An empty string means a colon was present but no value followed.
+     */
+    inlineValue?: string;
+  }
+
+  const tokens: Token[] = [];
+  const lines = text.split('\n');
+  let offset = 0;
+
+  for (const line of lines) {
+    const lineEnd = offset + line.length + 1; // +1 accounts for the '\n'
+    let m: RegExpMatchArray | null;
+
+    if ((m = line.match(INPUT_LINE_RE)) !== null) {
+      // m[1] is undefined when no colon was present (bare "Input"),
+      // empty string when "Input:" had no trailing value.
+      const inline = m[1] !== undefined ? m[1].trim() : undefined;
+      tokens.push({ kind: 'input', headingStart: offset, valueStart: lineEnd, ...(inline !== undefined ? { inlineValue: inline } : {}) });
+    } else if ((m = line.match(OUTPUT_LINE_RE)) !== null) {
+      const inline = m[1] !== undefined ? m[1].trim() : undefined;
+      tokens.push({ kind: 'output', headingStart: offset, valueStart: lineEnd, ...(inline !== undefined ? { inlineValue: inline } : {}) });
+    } else if (EXPL_LINE_RE.test(line)) {
+      tokens.push({ kind: 'explanation', headingStart: offset, valueStart: lineEnd });
+    } else if (EXAMPLE_LABEL_RE.test(line)) {
+      // Example labels ("Example 1:", "Test Case 2:") act as value boundaries
+      // but carry no data themselves — treat them as stops.
+      tokens.push({ kind: 'stop', headingStart: offset, valueStart: lineEnd });
+    } else if (STOP_LINE_RE.test(line)) {
+      tokens.push({ kind: 'stop', headingStart: offset, valueStart: lineEnd });
+    }
+
+    offset = lineEnd;
+  }
+
+  // Sentinel — guarantees Phase 2 never reads past the end of text.
+  tokens.push({ kind: 'stop', headingStart: text.length, valueStart: text.length });
+
+  // ── Phase 2: state machine ────────────────────────────────────────────────
+
+  /** Extract trimmed body text between two byte offsets. */
+  const body = (from: number, to: number): string => text.slice(from, to).trim();
+
+  /**
+   * Resolve the string value for a token:
+   *   - Returns inlineValue when it is a non-empty string (value on heading line).
+   *   - Otherwise slices from valueStart to the next heading's headingStart.
+   *   An empty inlineValue means "colon present but no text followed", so we
+   *   fall through to the body slice.
+   */
+  const getValue = (tok: Token, nextHeadingStart: number): string =>
+    tok.inlineValue ? tok.inlineValue : body(tok.valueStart, nextHeadingStart);
+
+  const examples: Array<{ input: string; output: string; explanation: string }> = [];
+  let i = 0;
+
+  while (i < tokens.length - 1) { // stop before the sentinel
+    const tok = tokens[i];
+
+    if (tok.kind !== 'input') {
+      i++;
+      continue;
+    }
+
+    // Require the very next token to be Output.
+    // An orphaned Input (followed by a stop, another Input, or the sentinel)
+    // is silently skipped — it is likely a section header in the problem body.
+    const outputIdx = i + 1;
+    if (tokens[outputIdx].kind !== 'output') {
+      i++;
+      continue;
+    }
+
+    const outputTok      = tokens[outputIdx];
+    const afterOutputIdx = outputIdx + 1;
+    const afterOutputTok = tokens[afterOutputIdx]; // always valid (sentinel exists)
+
+    const inputValue  = getValue(tok,       outputTok.headingStart);
+    const outputValue = getValue(outputTok, afterOutputTok.headingStart);
+
+    let explanation = '';
+    let advance = afterOutputIdx; // index of the next token to start from
+
+    if (afterOutputTok.kind === 'explanation') {
+      const afterExplIdx = afterOutputIdx + 1;
+      const afterExplTok = tokens[afterExplIdx]; // always valid (sentinel exists)
+      explanation = body(afterOutputTok.valueStart, afterExplTok.headingStart);
+      advance = afterExplIdx;
+    }
+
+    // Only emit the pair when at least one field is non-empty.
+    if (inputValue || outputValue) {
+      examples.push({ input: inputValue, output: outputValue, explanation });
+    }
+
+    i = advance;
   }
 
   return examples;

@@ -5,6 +5,8 @@ import { LibraryPage } from './pages/LibraryPage';
 import { StartSessionPage } from './pages/StartSessionPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { PreferencesPage } from './pages/PreferencesPage';
+import { NotesPage } from './pages/NotesPage';
+import { RecentPage } from './pages/RecentPage';
 
 const App = () => {
   return (
@@ -17,10 +19,9 @@ const App = () => {
           <Route path="workspace/:sessionId" element={<WorkspacePage />} />
           <Route path="preferences" element={<PreferencesPage />} />
           
-          {/* Placeholders for other sidebar links */}
           <Route path="favorites" element={<LibraryPage favoritesOnly />} />
-          <Route path="recent" element={<LibraryPage />} />
-          <Route path="notes" element={<LibraryPage />} />
+          <Route path="recent" element={<RecentPage />} />
+          <Route path="notes" element={<NotesPage />} />
         </Route>
       </Routes>
     </HashRouter>

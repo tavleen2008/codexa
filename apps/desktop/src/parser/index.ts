@@ -64,21 +64,7 @@ function makeFallback(rawText: string): ParsedProblem {
   };
 }
 
-/**
- * Determines the source platform by searching for known branding in the text or URL.
- */
-export function detectPlatform(rawText: string, url = ''): Platform {
-  const lowerUrl = url.toLowerCase();
-  if (lowerUrl.includes('leetcode.com')) return 'LeetCode';
-  if (lowerUrl.includes('geeksforgeeks.org')) return 'GeeksForGeeks';
-  if (lowerUrl.includes('codeforces.com')) return 'Codeforces';
-  if (lowerUrl.includes('atcoder.jp')) return 'AtCoder';
+// Re-export detectPlatform from its own module so existing callers of
+// index.ts are unaffected.
+export { detectPlatform } from './detectPlatform.js';
 
-  const lowerText = rawText.toLowerCase().slice(0, 1000);
-  if (lowerText.includes('leetcode')) return 'LeetCode';
-  if (lowerText.includes('geeksforgeeks')) return 'GeeksForGeeks';
-  if (lowerText.includes('codeforces')) return 'Codeforces';
-  if (lowerText.includes('atcoder')) return 'AtCoder';
-
-  return 'Custom';
-}

@@ -9,12 +9,13 @@ import {
   updateProblem,
   deleteProblem,
   getFavoriteProblems,
-  setProblemFavorite
+  setProblemFavorite,
+  getRecentProblems
 } from '../src/services/problem.service.js';
 import { createSession, getOrCreateSession, getRecentSessions, getSessionStarterCode } from '../src/services/session.service.js';
 import { getWorkspace } from '../src/services/workspace.service.js';
 import { getSolution, saveSolution } from '../src/services/solution.service.js';
-import { getNote, saveNote } from '../src/services/notes.service.js';
+import { getNote, saveNote, getAllNotes } from '../src/services/notes.service.js';
 import { runJava, runJavaAll } from '../src/services/judge.service.js';
 import {
   createTestCase,
@@ -95,6 +96,7 @@ app.whenReady().then(() => {
   ipcMain.handle('problem:delete', (_, id) => deleteProblem(id));
   ipcMain.handle('problem:getFavorites', () => getFavoriteProblems());
   ipcMain.handle('problem:setFavorite', (_, id, isFavorite) => setProblemFavorite(id, isFavorite));
+  ipcMain.handle('problem:getRecent', (_, limit) => getRecentProblems(limit));
   ipcMain.handle('system:openExternal', async (_, url: string) => {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Only HTTP(S) links can be opened.');
@@ -109,8 +111,9 @@ app.whenReady().then(() => {
 
   ipcMain.handle('solution:get', (_, sessionId) => getSolution(sessionId));
   ipcMain.handle('solution:save', (_, sessionId, code) => saveSolution(sessionId, code));
-  ipcMain.handle('notes:get', (_, sessionId) => getNote(sessionId));
-  ipcMain.handle('notes:save', (_, sessionId, content) => saveNote(sessionId, content));
+  ipcMain.handle('notes:get', (_, problemId) => getNote(problemId));
+  ipcMain.handle('notes:save', (_, problemId, title, content) => saveNote(problemId, title, content));
+  ipcMain.handle('notes:getAll', () => getAllNotes());
 
   ipcMain.handle('judge:run', (_, sessionId, testCaseId) => runJava(sessionId, testCaseId));
   ipcMain.handle('judge:runAll', (_, sessionId) => runJavaAll(sessionId));
