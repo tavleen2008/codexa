@@ -226,63 +226,17 @@ export function WorkspacePage() {
   const handleGenerateAINotes = async () => {
     if (!data?.problem) return;
     
-    let action = 'replace';
-    if (notesText.trim() !== '') {
-      const choice = window.prompt("Notes already exist. Type 'replace' to overwrite, 'append' to add to the bottom, or 'cancel' to abort.", "cancel");
-      if (!choice || choice.toLowerCase() === 'cancel') return;
-      if (choice.toLowerCase() === 'append') action = 'append';
-      else if (choice.toLowerCase() === 'replace') action = 'replace';
-      else return;
-    }
+    // Electron has no window.prompt, so existing notes are kept and appended to.
+    const action = notesText.trim() ? 'append' : 'replace';
 
     setIsGeneratingNotes(true);
-    const systemPrompt = `You are an expert technical interviewer and DSA coach. Generate structured revision notes for the given problem.
-
-The purpose of these notes is quick revision (2-3 minutes). Keep them extremely dense, concise, and easy to skim.
-
-Format requirements:
-- Use short bullet points for the Approach section.
-- Avoid long paragraphs. Use short sentences.
-- Do NOT generate: Time/Space Complexity, Code Review, Common Mistakes, Correctness Analysis.
-
-Output format MUST be valid JSON with the following structure:
-{
-  "title": "A short, descriptive title for the note (e.g. 'Sudoku Validation using Hash Sets')",
-  "content": "The markdown content containing the following sections:\\n\\n# Pattern\\n...\\n\\n# Core Idea\\n...\\n\\n# Intuition\\n...\\n\\n# Approach\\n(Use bullet points)\\n\\n# Key Observation\\n...\\n\\n# Related Patterns\\n..."
-}`;
+    const systemPrompt = `Write very short DSA revision notes, at most 120 words in total.
+Reply only with JSON: {"title": "short title", "content": "markdown with # Pattern, # Core Idea and # Approach (at most 3 bullets)"}`;
 
     const userMessage = `Problem: ${data.problem.title}\n\nDescription:\n${data.problem.statement}`;
 
     try {
-      const settings = aiService.getSettings();
-      const response = await fetch(settings.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: settings.model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userMessage },
-          ],
-          temperature: 0.2,
-          max_tokens: 600,
-          response_format: { type: 'json_object' }
-        }),
-      });
-
-      if (!response.ok) throw new Error(`AI Request Failed: ${response.status}`);
-      const resData = await response.json();
-      const content = resData.choices?.[0]?.message?.content;
-      if (!content) throw new Error('AI returned empty response.');
-
-      let parsed;
-      try {
-        parsed = JSON.parse(content);
-      } catch (e) {
-        const match = content.match(/```json\n([\s\S]*?)\n```/);
-        if (match) parsed = JSON.parse(match[1]);
-        else throw new Error('Failed to parse AI response as JSON.');
-      }
+      const parsed = JSON.parse(await aiService.generateJson(systemPrompt, userMessage, undefined, 400));
 
       if (parsed.title && (notesTitle.trim() === '' || action === 'replace')) {
         handleNotesTitleChange(parsed.title);

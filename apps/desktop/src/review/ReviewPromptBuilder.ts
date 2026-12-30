@@ -86,59 +86,13 @@ function testCaseSection(req: ReviewRequest): string {
 }
 
 // ---------------------------------------------------------------------------
-// JSON schema constant (single source of truth for both prompts)
+// System prompt (kept tiny: local models on a CPU write only a few tokens a second)
 // ---------------------------------------------------------------------------
 
-const REVIEW_JSON_SCHEMA = `{
-  "status": "",
-  "verdict": "",
-  "score": 0,
-  "summary": "",
-  "correctness": "",
-  "timeComplexity": "",
-  "spaceComplexity": "",
-  "bugs": [
-    { "issue": "", "severity": "critical|warning|info", "fix": "" }
-  ],
-  "optimizations": [
-    { "suggestion": "", "impact": "" }
-  ],
-  "edgeCases": [
-    { "case": "", "risk": "" }
-  ],
-  "style": [
-    { "observation": "", "suggestion": "" }
-  ],
-  "confidence": 0
-}`;
-
-// ---------------------------------------------------------------------------
-// System prompt
-// ---------------------------------------------------------------------------
-
-const REVIEW_SYSTEM_PROMPT = `You are Codexa AI Review.
-You are an expert Competitive Programming reviewer.
-
-Review ONLY the provided solution. Do not solve the problem unless absolutely necessary to explain a bug.
-Do not hallucinate correctness.
-
-RULES:
-- If execution status is "Compilation Error": focus ONLY on compiler diagnostics; do not review algorithm quality.
-- If execution status is "Runtime Error": explain the runtime issue first before anything else.
-- If execution status is "Wrong Answer": focus on logic mistakes; use the executed test case to pinpoint the error.
-- If execution status is "Time Limit Exceeded": focus on algorithm complexity.
-- If execution status is "Memory Limit Exceeded": focus on memory optimization.
-- If the solution ran successfully: review correctness, complexity, readability, and improvements.
-- If the solution passed only sample test cases: explicitly mention that hidden test cases were NOT evaluated.
-- If complexity cannot be inferred confidently: return "Unknown".
-- score is an integer 0–100 representing overall solution quality.
-- confidence is an integer 0–100 representing how confident you are in this review.
-- Return empty arrays [] for sections with nothing to report. Never fabricate items.
-
-Return ONLY valid JSON. Never return markdown. Never return explanations outside the JSON object.
-
-Required JSON schema:
-${REVIEW_JSON_SCHEMA}`;
+const REVIEW_SYSTEM_PROMPT = `Review the Java solution. The execution status comes from the judge and is correct.
+Reply only with JSON, under 80 words in total:
+{"summary": "one sentence", "bug": "the main bug, or empty", "fix": "one sentence, or empty", "time": "O(...)", "space": "O(...)"}
+Never invent a bug.`;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -163,30 +117,4 @@ export function buildReviewPrompt(req: ReviewRequest): { system: string; user: s
   ].join('\n');
 
   return { system: REVIEW_SYSTEM_PROMPT, user };
-}
-
-/**
- * Builds the system and user prompts for the repair pass.
- * The repair prompt includes the review schema so the model knows the target shape.
- */
-export function buildReviewRepairPrompt(
-  failedJson: string,
-  errorMessage: string,
-): { system: string; user: string } {
-  const system = `You are an expert JSON repair tool for the Codexa AI Review system.
-Fix the malformed JSON to be strictly valid and match the required schema.
-Do not explain the fix. Output ONLY valid JSON. Never return markdown.
-
-Required schema:
-${REVIEW_JSON_SCHEMA}`;
-
-  const user = `The following JSON failed validation:
-Error: ${errorMessage}
-
-JSON:
-${failedJson}
-
-Return the repaired JSON without any markdown formatting.`;
-
-  return { system, user };
 }

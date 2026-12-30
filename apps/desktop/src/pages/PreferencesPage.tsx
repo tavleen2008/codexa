@@ -2,6 +2,7 @@ import React from 'react';
 import { PageHeader } from '../components/common/PageHeader';
 import { SectionTitle } from '../components/common/SectionTitle';
 import { Input } from '../components/ui/Input';
+import { AISettingsSection } from '../components/preferences/AISettingsSection';
 
 export function PreferencesPage() {
   return (
@@ -25,15 +26,7 @@ export function PreferencesPage() {
           </div>
         </section>
 
-        <section>
-          <SectionTitle title="AI Features" description="Configure AI API keys for code review and summaries." />
-          <div className="space-y-4 max-w-md">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-primary">Gemini API Key</label>
-              <Input type="password" placeholder="AIzaSy..." />
-            </div>
-          </div>
-        </section>
+        <AISettingsSection />
 
         <section className="pb-8">
           <SectionTitle title="About Codexa" />

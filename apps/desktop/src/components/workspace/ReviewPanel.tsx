@@ -9,11 +9,11 @@
  */
 
 import React, { useState, useRef } from 'react';
-import { Sparkles, Loader2, ChevronDown, ChevronRight, AlertCircle, Clock, Zap, Shield, Code2, Bug, Lightbulb, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Sparkles, Loader2, ChevronDown, ChevronRight, AlertCircle, Clock, Zap, Shield, Bug } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { cn } from '../../lib/utils';
-import type { AIReview, ReviewBug, ReviewOptimization, ReviewEdgeCase, ReviewStyle, ReviewTiming, BugSeverity } from '../../review/ReviewTypes';
+import type { AIReview, ReviewBug, ReviewTiming, BugSeverity } from '../../review/ReviewTypes';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -114,69 +114,6 @@ function BugItem({ bug }: { bug: ReviewBug }) {
   );
 }
 
-function OptimizationItem({ opt }: { opt: ReviewOptimization }) {
-  return (
-    <div className="rounded-md border border-border/50 bg-background p-3 flex flex-col gap-1">
-      <p className="text-xs text-primary leading-relaxed">{opt.suggestion}</p>
-      {opt.impact && (
-        <p className="text-[11px] text-accent/80">Impact: {opt.impact}</p>
-      )}
-    </div>
-  );
-}
-
-function EdgeCaseItem({ ec }: { ec: ReviewEdgeCase }) {
-  return (
-    <div className="rounded-md border border-border/50 bg-background p-3 flex flex-col gap-1">
-      <p className="text-xs text-primary leading-relaxed">{ec.case}</p>
-      {ec.risk && (
-        <p className="text-[11px] text-warning/80">Risk: {ec.risk}</p>
-      )}
-    </div>
-  );
-}
-
-function StyleItem({ s }: { s: ReviewStyle }) {
-  return (
-    <div className="rounded-md border border-border/50 bg-background p-3 flex flex-col gap-1">
-      <p className="text-xs text-primary leading-relaxed">{s.observation}</p>
-      {s.suggestion && (
-        <p className="text-[11px] text-secondary">Suggestion: {s.suggestion}</p>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Score bar
-// ---------------------------------------------------------------------------
-
-function ScoreBar({ score }: { score: number }) {
-  const clamped = Math.max(0, Math.min(100, score));
-  const color =
-    clamped >= 75 ? 'bg-success' :
-    clamped >= 45 ? 'bg-warning' :
-    'bg-destructive';
-
-  return (
-    <div className="rounded-lg border border-border bg-surface p-4 flex flex-col gap-3">
-      <SectionHeader icon={<CheckCircle2 className="w-3.5 h-3.5" />} title="Overall Score" />
-      <div className="flex items-end gap-3">
-        <span className={cn('text-4xl font-bold tabular-nums', clamped >= 75 ? 'text-success' : clamped >= 45 ? 'text-warning' : 'text-destructive')}>
-          {clamped}
-        </span>
-        <span className="text-sm text-muted mb-1">/ 100</span>
-      </div>
-      <div className="h-2 w-full rounded-full bg-background overflow-hidden">
-        <div
-          className={cn('h-full rounded-full transition-all duration-700 ease-out', color)}
-          style={{ width: `${clamped}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Timing footer
 // ---------------------------------------------------------------------------
@@ -254,34 +191,17 @@ export function ReviewPanel({ review, timing, isGenerating, error, onRequestRevi
   }
 
   // ── Review render ─────────────────────────────────────────────────────────
-  const {
-    score, verdict, status, summary, correctness,
-    timeComplexity, spaceComplexity, confidence,
-    bugs, optimizations, edgeCases, style,
-  } = review;
+  const { verdict, summary, timeComplexity, spaceComplexity, bugs } = review;
 
   return (
     <div
       ref={scrollRef}
       className="flex flex-col h-full overflow-y-auto p-4 gap-3"
     >
-      {/* 1. Overall Score */}
-      <ScoreBar score={score} />
-
-      {/* 2. Verdict + Status */}
-      {(verdict || status) && (
+      {verdict && (
         <div className="rounded-lg border border-border bg-surface p-3 flex flex-col gap-2">
           <SectionHeader icon={<Shield className="w-3.5 h-3.5" />} title="Verdict" />
-          <div className="flex items-center gap-2 flex-wrap">
-            {verdict && (
-              <Badge variant="outline" className="text-xs font-medium capitalize px-3 py-1">
-                {verdict}
-              </Badge>
-            )}
-            {status && status !== verdict && (
-              <span className="text-xs text-muted font-mono">{status}</span>
-            )}
-          </div>
+          <Badge variant="outline" className="self-start text-xs font-medium px-3 py-1">{verdict}</Badge>
         </div>
       )}
 
@@ -290,14 +210,6 @@ export function ReviewPanel({ review, timing, isGenerating, error, onRequestRevi
         <div className="rounded-lg border border-border bg-surface p-3 flex flex-col gap-2">
           <SectionHeader icon={<Sparkles className="w-3.5 h-3.5" />} title="Summary" />
           <p className="text-xs text-secondary leading-relaxed">{summary}</p>
-        </div>
-      )}
-
-      {/* 4. Correctness */}
-      {correctness && (
-        <div className="rounded-lg border border-border bg-surface p-3 flex flex-col gap-2">
-          <SectionHeader icon={<CheckCircle2 className="w-3.5 h-3.5" />} title="Correctness" />
-          <p className="text-xs text-secondary leading-relaxed">{correctness}</p>
         </div>
       )}
 
@@ -328,40 +240,6 @@ export function ReviewPanel({ review, timing, isGenerating, error, onRequestRevi
           {bugs.map((b, i) => <BugItem key={i} bug={b} />)}
         </CollapsibleSection>
       )}
-
-      {/* 7. Optimizations */}
-      {optimizations.length > 0 && (
-        <CollapsibleSection icon={<Lightbulb className="w-3.5 h-3.5" />} title="Suggested Optimizations" count={optimizations.length}>
-          {optimizations.map((o, i) => <OptimizationItem key={i} opt={o} />)}
-        </CollapsibleSection>
-      )}
-
-      {/* 8. Edge Cases */}
-      {edgeCases.length > 0 && (
-        <CollapsibleSection icon={<AlertTriangle className="w-3.5 h-3.5" />} title="Edge Cases" count={edgeCases.length}>
-          {edgeCases.map((e, i) => <EdgeCaseItem key={i} ec={e} />)}
-        </CollapsibleSection>
-      )}
-
-      {/* 9. Code Style */}
-      {style.length > 0 && (
-        <CollapsibleSection icon={<Code2 className="w-3.5 h-3.5" />} title="Code Style" count={style.length}>
-          {style.map((s, i) => <StyleItem key={i} s={s} />)}
-        </CollapsibleSection>
-      )}
-
-      {/* 10. Confidence */}
-      <div className="rounded-lg border border-border bg-surface p-3 flex items-center justify-between">
-        <SectionHeader icon={<Shield className="w-3.5 h-3.5" />} title="Review Confidence" />
-        <span className={cn(
-          'text-xs font-semibold tabular-nums px-2.5 py-1 rounded-full border',
-          confidence >= 70 ? 'text-success bg-success/10 border-success/20' :
-          confidence >= 40 ? 'text-warning bg-warning/10 border-warning/20' :
-          'text-muted bg-surface-elevated border-border',
-        )}>
-          {confidence}/100
-        </span>
-      </div>
 
       {/* 11. Generation Time */}
       {timing && <TimingFooter timing={timing} />}

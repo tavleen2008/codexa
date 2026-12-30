@@ -61,21 +61,6 @@ export interface ReviewBug {
   fix: string;
 }
 
-export interface ReviewOptimization {
-  suggestion: string;
-  impact: string;
-}
-
-export interface ReviewEdgeCase {
-  case: string;
-  risk: string;
-}
-
-export interface ReviewStyle {
-  observation: string;
-  suggestion: string;
-}
-
 // ---------------------------------------------------------------------------
 // Timing
 // ---------------------------------------------------------------------------
@@ -102,26 +87,11 @@ export interface ReviewTiming {
  * confidence and score are both in [0, 100].
  */
 export interface AIReview {
-  /** High-level verdict key, e.g. "accepted", "wrong_answer", "tle", "compilation_error". */
-  status: string;
-  /** Human-readable verdict label, e.g. "Wrong Answer". */
   verdict: string;
-  /** Overall score out of 100. */
-  score: number;
-  /** One-paragraph executive summary. */
   summary: string;
-  /** Correctness assessment paragraph. */
-  correctness: string;
-  /** Big-O time complexity string, e.g. "O(n log n)" or "Unknown". */
   timeComplexity: string;
-  /** Big-O space complexity string. */
   spaceComplexity: string;
   bugs: ReviewBug[];
-  optimizations: ReviewOptimization[];
-  edgeCases: ReviewEdgeCase[];
-  style: ReviewStyle[];
-  /** AI confidence in this review, 0–100. */
-  confidence: number;
 }
 
 // ---------------------------------------------------------------------------

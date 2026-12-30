@@ -17,9 +17,7 @@
  */
 
 import { aiService } from '../services/ai.service.js';
-import { buildReviewPrompt, buildReviewRepairPrompt } from './ReviewPromptBuilder.js';
-import { validateReviewSchema } from './ReviewValidator.js';
-import { mapAIReview } from './ReviewMapper.js';
+import { buildReviewPrompt } from './ReviewPromptBuilder.js';
 import { ReviewError } from './ReviewTypes.js';
 import type { ReviewRequest, AIReview, ReviewTiming } from './ReviewTypes.js';
 
@@ -65,6 +63,20 @@ interface CacheEntry {
   timing: ReviewTiming;
 }
 
+
+/** The verdict comes from the judge, never from the model. */
+export function toReview(json: any, executionStatus: string): AIReview {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  if (!text(json?.summary)) throw new Error('No summary.');
+  const bug = text(json.bug);
+  return {
+    verdict: executionStatus,
+    summary: text(json.summary),
+    timeComplexity: text(json.time),
+    spaceComplexity: text(json.space),
+    bugs: bug && !/^(none|no bugs?|empty|n\/a)\.?$/i.test(bug) ? [{ issue: bug, severity: 'warning', fix: text(json.fix) }] : [],
+  };
+}
 export class ReviewService {
   private static instance: ReviewService;
 
@@ -112,84 +124,38 @@ export class ReviewService {
     this.activeRequestId = requestId;
 
     const totalStart = performance.now();
-    let promptMs = 0;
-    let inferenceMs = 0;
-    let repairMs = 0;
-    let mappingMs = 0;
-
-    // ── Phase 1: Build prompt ────────────────────────────────────────────────
-    const promptStart = performance.now();
     const { system, user } = buildReviewPrompt(request);
-    promptMs = performance.now() - promptStart;
+    const promptMs = performance.now() - totalStart;
 
-    // ── Phase 2: Initial inference ───────────────────────────────────────────
-    let rawJsonOutput: string;
+    let raw: string;
     const inferenceStart = performance.now();
     try {
-      rawJsonOutput = await aiService.generateJson(system, user);
+      // One short call, no repair pass: a second call would double the wait.
+      raw = await aiService.generateJson(system, user, undefined, 300);
     } catch (err: any) {
       this.clearIfOwner(requestId);
       throw this.classifyError(err);
     }
-    inferenceMs = performance.now() - inferenceStart;
+    const inferenceMs = performance.now() - inferenceStart;
 
-    // Stale check — another call superseded us during inference
     if (this.activeRequestId !== requestId) {
       throw new ReviewError('parse_failure', 'Review superseded by a newer request.');
     }
 
-    // ── Phase 3: Parse + validate ────────────────────────────────────────────
-    let parsedJson: any;
-    let validationError: Error | null = null;
+    let review: AIReview;
     try {
-      parsedJson = JSON.parse(rawJsonOutput);
-      validateReviewSchema(parsedJson);
-    } catch (err: any) {
-      validationError = err;
+      review = toReview(JSON.parse(raw), request.executionStatus);
+    } catch {
+      this.clearIfOwner(requestId);
+      throw new ReviewError('parse_failure', 'AI Review could not be read. Please retry.');
     }
-
-    // ── Phase 4: Repair if needed ────────────────────────────────────────────
-    if (validationError) {
-      const repairStart = performance.now();
-      const { system: repairSys, user: repairUser } =
-        buildReviewRepairPrompt(rawJsonOutput, validationError.message);
-      try {
-        const repairedOutput = await aiService.generateJson(repairSys, repairUser);
-        parsedJson = JSON.parse(repairedOutput);
-        validateReviewSchema(parsedJson);
-      } catch (repairErr: any) {
-        repairMs = performance.now() - repairStart;
-        this.clearIfOwner(requestId);
-        // Classify AI connectivity errors even in the repair phase
-        if (repairErr.name === 'AbortError') {
-          throw new ReviewError('timeout', 'AI Review timed out during repair.');
-        }
-        throw new ReviewError(
-          'parse_failure',
-          `AI Review could not be generated: ${repairErr.message}`,
-        );
-      }
-      repairMs = performance.now() - repairStart;
-
-      // Stale check after repair
-      if (this.activeRequestId !== requestId) {
-        throw new ReviewError('parse_failure', 'Review superseded by a newer request.');
-      }
-    }
-
-    // ── Phase 5: Map ─────────────────────────────────────────────────────────
-    const mappingStart = performance.now();
-    const review = mapAIReview(parsedJson);
-    mappingMs = performance.now() - mappingStart;
-
-    const totalMs = performance.now() - totalStart;
 
     const timing: ReviewTiming = {
       promptMs: Math.round(promptMs),
       inferenceMs: Math.round(inferenceMs),
-      repairMs: Math.round(repairMs),
-      mappingMs: Math.round(mappingMs),
-      totalMs: Math.round(totalMs),
+      repairMs: 0,
+      mappingMs: 0,
+      totalMs: Math.round(performance.now() - totalStart),
     };
 
     const entry: CacheEntry = { review, timing };
