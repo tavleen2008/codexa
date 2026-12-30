@@ -14,11 +14,11 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: npm test
+      - run: pnpm test
         working-directory: apps/desktop
-      - run: npx tsc --noEmit -p tsconfig.json
+      - run: pnpm exec tsc --noEmit -p tsconfig.json
         working-directory: apps/desktop
-      - run: npx tsc --noEmit -p tsconfig.main.json
+      - run: pnpm exec tsc --noEmit -p tsconfig.main.json
         working-directory: apps/desktop
-      - run: npx vite build
+      - run: pnpm exec vite build
         working-directory: apps/desktop
