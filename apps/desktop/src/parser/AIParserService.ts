@@ -6,7 +6,7 @@ import { parseSignature } from './signature.js';
 import { structureExample, matchesType } from './structureExample.js';
 import { getCachedParse, setCachedParse, PARSER_VERSION } from './ParserCache.js';
 import type { ParsedProblem, ParsedExample, ExecutionMode, ProblemMetadata } from './types.js';
-import { normalizeByJavaType, outputType } from '../services/judge/TypeNormalizer.js';
+import { normalizeByJavaType, outputType, isNodeRef } from '../services/judge/TypeNormalizer.js';
 
 export async function parseWithAI(
   rawText: string,
@@ -84,7 +84,7 @@ async function structureWithAI(metadata: ProblemMetadata, rawExample: string) {
     validateSemanticExample(json);
     const input: Record<string, unknown> = {};
     for (const p of metadata.parameters) {
-      input[p.name] = normalizeByJavaType(json.inputs[p.name], p.type);
+      input[p.name] = normalizeByJavaType(json.inputs[p.name], isNodeRef(metadata, p.name) ? 'int' : p.type);
       if (input[p.name] === undefined) throw new Error(`Missing parameter "${p.name}"`);
     }
     const expected = normalizeByJavaType(json.expectedOutput, outputType(metadata));

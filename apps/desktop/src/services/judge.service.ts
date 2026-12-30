@@ -285,6 +285,7 @@ export async function runJavaAll(sessionId: number): Promise<RunAllResult> {
         });
       }
       results.push(asTestResult(testCase.id, testCase.input, testCase.expectedOutput, result));
+      if (result.timeLimitExceeded) break;
     }
 
     const passed = results.filter((result) => result.success).length;
@@ -407,6 +408,8 @@ async function runInterviewAll(
         });
       }
       results.push(asTestResult(tc.id, formattedInput, formattedExpected, result));
+      // Like LeetCode, stop at the first time limit.
+      if (result.timeLimitExceeded) break;
     }
 
     const passed = results.filter((r) => r.success).length;

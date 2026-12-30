@@ -48,7 +48,7 @@ export function NotesPage() {
   return (
     <div className="flex-1 flex flex-col h-full bg-background overflow-hidden">
       <div className="flex-none p-8 pb-4">
-        <PageHeader title="Notes" subtitle="Your personal notebook for revision." />
+        <PageHeader title="Notes" description="Your personal notebook for revision." />
         
         <div className="mt-6 max-w-xl">
           <div className="relative">

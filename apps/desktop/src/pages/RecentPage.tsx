@@ -52,7 +52,7 @@ export function RecentPage() {
     <div className="flex-1 flex flex-col h-full bg-background overflow-hidden">
       {/* Header */}
       <div className="flex-none p-8 pb-4">
-        <PageHeader title="Recent" subtitle="Your most recently opened problems." />
+        <PageHeader title="Recent" description="Your most recently opened problems." />
         <div className="mt-6 max-w-xl">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />

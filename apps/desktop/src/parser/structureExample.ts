@@ -1,4 +1,4 @@
-import { normalizeByJavaType, outputType } from '../services/judge/TypeNormalizer.js';
+import { normalizeByJavaType, outputType, isNodeRef } from '../services/judge/TypeNormalizer.js';
 import type { ProblemMetadata } from './types.js';
 
 /** True only if the value really has the shape of the Java type. */
@@ -38,7 +38,7 @@ export function structureExample(input: string, output: string, metadata: Proble
     const i = hits.findIndex((h) => h[1] === param.name);
     if (i === -1) return undefined;
     const raw = text.slice(hits[i].index! + hits[i][0].length, hits[i + 1]?.index ?? text.length);
-    inputs[param.name] = convert(raw.replace(/[,\s]+$/, ''), param.type);
+    inputs[param.name] = convert(raw.replace(/[,\s]+$/, ''), isNodeRef(metadata, param.name) ? 'int' : param.type);
     if (inputs[param.name] === undefined) return undefined;
   }
   // In-place problems print "2, nums = [1,2,_]". The judge only checks the

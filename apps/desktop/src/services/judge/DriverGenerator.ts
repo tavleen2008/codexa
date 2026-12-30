@@ -1,4 +1,4 @@
-import { outputType } from './TypeNormalizer.js';
+import { outputType, isNodeRef } from './TypeNormalizer.js';
 /**
  * DriverGenerator.ts — Generates Runner.java and all required helper source
  * files from problem metadata and a structured test case.
@@ -66,7 +66,9 @@ export function generateJavaDriver(
   // Call first, then print a marker, so the user's own prints stay separate.
   const isVoid = metadata.returnType === 'void';
   const call = isVoid ? `${callExpr};` : `var codexaResult = ${callExpr};`;
-  const value = isVoid ? parameters[0]?.name : 'codexaResult';
+  const hasRefs = parameters.some((p) => isNodeRef(metadata, p.name));
+  let value = isVoid ? parameters[0]?.name : 'codexaResult';
+  if (hasRefs && metadata.returnType === 'TreeNode') value = '(codexaResult == null ? null : codexaResult.val)';
   const printStatement = [
     call,
     `System.out.print("${RESULT_MARKER}");`,
@@ -78,7 +80,15 @@ export function generateJavaDriver(
 
   // Optionally include the toJson() helper (needed when returnType is List<T>)
   const needsToJson = returnType !== 'TreeNode' && returnType !== 'ListNode';
-  const toJsonHelper = needsToJson ? buildToJsonHelper() : null;
+  const findHelper = parameters.some((p) => isNodeRef(metadata, p.name))
+    ? `
+    private static TreeNode codexaFind(TreeNode node, int val) {
+        if (node == null || node.val == val) return node;
+        TreeNode left = codexaFind(node.left, val);
+        return left != null ? left : codexaFind(node.right, val);
+    }`
+    : '';
+  const toJsonHelper = ((needsToJson ? buildToJsonHelper() : '') + findHelper) || null;
 
   // Generate Runner.java source
   const runnerSource = [

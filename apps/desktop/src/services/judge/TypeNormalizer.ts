@@ -70,7 +70,7 @@ export function healTestCase(
   const input: Record<string, unknown> = {};
   for (const p of metadata.parameters) {
     if (p.name in rawInput) {
-      input[p.name] = normalizeByJavaType(rawInput[p.name], p.type);
+      input[p.name] = normalizeByJavaType(rawInput[p.name], isNodeRef(metadata, p.name) ? 'int' : p.type);
     }
   }
   
@@ -80,6 +80,14 @@ export function healTestCase(
 
 /** Type of the value the judge checks: void methods are judged on their first argument. */
 export function outputType(metadata: { parameters: { type: string }[]; returnType: string }): string {
+  // A returned node of an LCA-style question is judged by its value.
+  if (metadata.returnType === 'TreeNode' && metadata.parameters.some((p: any) => isNodeRef(metadata as any, p.name))) return 'int';
   const type = metadata.returnType === 'void' ? metadata.parameters[0]?.type ?? 'void' : metadata.returnType;
   return type.replace(/ArrayList</g, 'List<');
+}
+
+/** LCA style: with a TreeNode "root", p and q name a node of that tree by value. */
+export function isNodeRef(metadata: { parameters: { name: string; type: string }[] }, name: string): boolean {
+  const isTree = (n: string) => metadata.parameters.some((p) => p.name === n && p.type === 'TreeNode');
+  return (name === 'p' || name === 'q') && isTree(name) && isTree('root');
 }

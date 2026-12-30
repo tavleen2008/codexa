@@ -1,3 +1,4 @@
+import { isNodeRef } from './TypeNormalizer.js';
 /**
  * TypeSerializer.ts — Converts structured JSON test case values to Java
  * literal code strings for embedding in Runner.java.
@@ -82,6 +83,11 @@ export function serializeValue(value: unknown, javaType: string): string {
     return `ListBuilder.build(new int[]{${arrayItems(value, 'int')}})`;
   }
 
+  // ListNode[] (merge k sorted lists)
+  if (type === 'ListNode[]' && Array.isArray(value)) {
+    return `new ListNode[]{${value.map((list) => serializeValue(list, 'ListNode')).join(', ')}}`;
+  }
+
   // Fallback — stringify as Java string literal (will likely cause a compile error
   // but at least makes the issue visible to the user)
   return `"${escapeJavaString(JSON.stringify(value))}"`;
@@ -126,7 +132,9 @@ export function serializeParameters(
   return params.map((p) => {
     const value = inputMap[p.name];
     const type = normalizeJavaTypeName(p.type);
-    const literal = serializeValue(value, type);
+    const literal = isNodeRef({ parameters: params }, p.name)
+      ? `codexaFind(root, ${Number(value)})`
+      : serializeValue(value, type);
     return `        ${type} ${p.name} = ${literal};`;
   });
 }
