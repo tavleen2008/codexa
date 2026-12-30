@@ -10,6 +10,7 @@ export function matchesType(value: unknown, type: string): boolean {
   const list = /^(?:Array)?List<(.+)>$/.exec(type);
   if (list) return Array.isArray(value) && value.every((v) => matchesType(v, list[1].trim()));
   if (type === 'TreeNode' || type === 'ListNode') return Array.isArray(value);
+  if (/^(long|Long)$/.test(type) && typeof value === 'string') return /^-?\d+$/.test(value);
   if (/^(int|long|short|byte|Integer|Long)$/.test(type)) return Number.isInteger(value);
   if (/^(double|float|Double|Float)$/.test(type)) return typeof value === 'number';
   if (/^(boolean|Boolean)$/.test(type)) return typeof value === 'boolean';

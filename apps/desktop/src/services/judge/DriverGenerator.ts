@@ -77,7 +77,7 @@ export function generateJavaDriver(
   const imports = buildImports(parameters, returnType);
 
   // Optionally include the toJson() helper (needed when returnType is List<T>)
-  const needsToJson = returnType.startsWith('List<');
+  const needsToJson = returnType !== 'TreeNode' && returnType !== 'ListNode';
   const toJsonHelper = needsToJson ? buildToJsonHelper() : null;
 
   // Generate Runner.java source
@@ -156,60 +156,35 @@ export function generateJavaStarterCode(metadata: ProblemMetadata): string {
  */
 function buildPrintStatement(callExpr: string, returnType: string): string {
   const type = returnType.trim();
-
   if (type === 'void') return `${callExpr};`;
-
-  // Primitive arrays — use Arrays.toString()
-  if (type === 'int[]' || type === 'long[]' || type === 'double[]' ||
-      type === 'boolean[]' || type === 'char[]' || type === 'String[]') {
-    return `System.out.print(java.util.Arrays.toString(${callExpr}));`;
-  }
-
-  // 2D arrays — use Arrays.deepToString()
-  if (type.includes('[][]')) {
-    return `System.out.print(java.util.Arrays.deepToString(${callExpr}));`;
-  }
-
-  // TreeNode — use TreeBuilder.serialize()
-  if (type === 'TreeNode') {
-    return `System.out.print(TreeBuilder.serialize(${callExpr}));`;
-  }
-
-  // ListNode — use ListBuilder.serialize()
-  if (type === 'ListNode') {
-    return `System.out.print(ListBuilder.serialize(${callExpr}));`;
-  }
-
-  // List<T> — serialize to JSON-compatible format using our helper
-  if (type.startsWith('List<')) {
-    return `System.out.print(toJson(${callExpr}));`;
-  }
-
-  // Primitives and String
-  return `System.out.print(${callExpr});`;
+  if (type === 'TreeNode') return `System.out.print(TreeBuilder.serialize(${callExpr}));`;
+  if (type === 'ListNode') return `System.out.print(ListBuilder.serialize(${callExpr}));`;
+  // Everything else is printed as JSON, so "", spaces and commas survive.
+  return `System.out.print(toJson(${callExpr}));`;
 }
 
-/**
- * Generate the static toJson() helper method to embed in Runner.java.
- * This converts List, nested List, primitives and Strings into JSON arrays.
- */
+/** Java helper embedded in Runner.java: values, arrays and Lists to JSON. */
 function buildToJsonHelper(): string {
-  return `
-    @SuppressWarnings("unchecked")
+  return String.raw`
     private static String toJson(Object o) {
         if (o == null) return "null";
-        if (o instanceof java.util.List) {
-            StringBuilder sb = new StringBuilder("[");
-            java.util.List<?> list = (java.util.List<?>) o;
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) sb.append(",");
-                sb.append(toJson(list.get(i)));
+        if (o instanceof String || o instanceof Character) {
+            StringBuilder sb = new StringBuilder("\"");
+            for (char c : o.toString().toCharArray()) {
+                if (c == '"' || c == '\\') sb.append('\\').append(c);
+                else if (c < 32) sb.append(String.format("\\%c%04x", 'u', (int) c));
+                else sb.append(c);
             }
-            sb.append("]");
-            return sb.toString();
+            return sb.append('"').toString();
         }
-        if (o instanceof String) {
-            return "\\"" + o.toString().replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"") + "\\"";
+        if (o instanceof java.util.List) o = ((java.util.List<?>) o).toArray();
+        if (o.getClass().isArray()) {
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < java.lang.reflect.Array.getLength(o); i++) {
+                if (i > 0) sb.append(",");
+                sb.append(toJson(java.lang.reflect.Array.get(o, i)));
+            }
+            return sb.append("]").toString();
         }
         return o.toString();
     }`;

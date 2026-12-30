@@ -10,6 +10,7 @@ import { getTestCase, getTestCases } from './testCase.service.js';
 import { getStructuredTestCase, getStructuredTestCases } from './structuredTestCase.service.js';
 import type { JudgeResult, RunAllResult, TestCaseRunResult } from './judge/types.js';
 import type { ProblemMetadata, StructuredTestCase } from '../parser/types.js';
+import { mainClassName } from './judge/mainClass.js';
 import { generateJavaDriver, splitOutput } from './judge/DriverGenerator.js';
 import { deserializeOutput } from './judge/TypeDeserializer.js';
 import { compareValues } from './judge/OutputComparator.js';
@@ -126,8 +127,8 @@ function runProcess(command: 'javac' | 'java', args: string[], cwd: string, time
   });
 }
 
-async function compileJava(tempDir: string): Promise<ProcessResult> {
-  return runProcess('javac', ['Solution.java'], tempDir, TIME_LIMIT_MS);
+async function compileJava(tempDir: string, className: string): Promise<ProcessResult> {
+  return runProcess('javac', [`${className}.java`], tempDir, TIME_LIMIT_MS);
 }
 
 /**
@@ -139,8 +140,8 @@ async function compileJavaAll(tempDir: string): Promise<ProcessResult> {
   return runProcess('javac', javaFiles, tempDir, TIME_LIMIT_MS);
 }
 
-async function runJavaProgram(tempDir: string, stdinData?: string): Promise<ProcessResult> {
-  return runProcess('java', ['Solution'], tempDir, TIME_LIMIT_MS, stdinData);
+async function runJavaProgram(tempDir: string, className: string, stdinData?: string): Promise<ProcessResult> {
+  return runProcess('java', [className], tempDir, TIME_LIMIT_MS, stdinData);
 }
 
 async function runJavaRunner(tempDir: string): Promise<ProcessResult> {
@@ -245,8 +246,9 @@ export async function runJavaAll(sessionId: number): Promise<RunAllResult> {
 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codexa-java-'));
   try {
-    await fs.writeFile(path.join(tempDir, 'Solution.java'), solution.code, 'utf8');
-    const compileResult = await compileJava(tempDir);
+    const className = mainClassName(solution.code);
+    await fs.writeFile(path.join(tempDir, `${className}.java`), solution.code, 'utf8');
+    const compileResult = await compileJava(tempDir, className);
     if (compileResult.timedOut || compileResult.exitCode !== 0) {
       const errors = compileResult.stderr || compileResult.stdout || 'Compilation failed.';
       const failure = createResult({ compileError: true, errors, exitCode: compileResult.exitCode ?? 1, executionTime: Date.now() - startedAt });
@@ -264,7 +266,7 @@ export async function runJavaAll(sessionId: number): Promise<RunAllResult> {
     const results: TestCaseRunResult[] = [];
     for (const testCase of testCases) {
       const caseStartedAt = Date.now();
-      const runResult = await runJavaProgram(tempDir, testCase.input);
+      const runResult = await runJavaProgram(tempDir, className, testCase.input);
       const executionTime = Date.now() - caseStartedAt;
       let result: JudgeResult;
 
@@ -450,7 +452,8 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<T
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codexa-java-'));
 
     try {
-      await fs.writeFile(path.join(tempDir, 'Solution.java'), problem.mode === 'interview' ? withImports(solution.code) : solution.code, 'utf8');
+      const className = problem.mode === 'interview' ? 'Solution' : mainClassName(solution.code);
+      await fs.writeFile(path.join(tempDir, `${className}.java`), problem.mode === 'interview' ? withImports(solution.code) : solution.code, 'utf8');
 
       // ── Interview Mode ──────────────────────────────────────────────────────
       if (problem.mode === 'interview') {
@@ -532,7 +535,7 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<T
       }
 
       // ── Competitive Mode (original stdin/stdout path) ───────────────────────
-      const compileResult = await compileJava(tempDir);
+      const compileResult = await compileJava(tempDir, className);
 
       if (compileResult.timedOut || compileResult.exitCode !== 0) {
         return createResult({
@@ -554,7 +557,7 @@ export async function runJava(sessionId: number, testCaseId?: number): Promise<T
         }
       }
 
-      const runResult = await runJavaProgram(tempDir, stdinData);
+      const runResult = await runJavaProgram(tempDir, className, stdinData);
       const executionTime = Date.now() - startedAt;
 
       if (runResult.timedOut) {

@@ -9,7 +9,7 @@
     "build": "pnpm build:renderer && pnpm build:main",
     "build:renderer": "vite build",
     "build:main": "tsc -p tsconfig.main.json && cpx \"src/database/migrations/**\" dist/src/database/migrations",
-    "test": "npx -y tsx@4.19.2 --test src/parser/*.test.ts",
+    "test": "npx -y tsx@4.19.2 --test src/parser/*.test.ts src/services/judge/*.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio"

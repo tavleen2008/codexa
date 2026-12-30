@@ -12,6 +12,10 @@
  */
 
 export function normalizeByJavaType(value: unknown, javaType: string): unknown {
+  // Big longs stay as digit strings; Number() would round them.
+  if (/^(long|Long)$/.test(javaType.trim()) && typeof value === 'string' && /^\s*-?\d+\s*$/.test(value) && !Number.isSafeInteger(Number(value))) {
+    return value.trim();
+  }
   if (value === null || value === undefined) return value;
 
   const type = javaType.trim();

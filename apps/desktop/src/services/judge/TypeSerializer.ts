@@ -41,7 +41,7 @@ export function serializeValue(value: unknown, javaType: string): string {
 
   // Primitive and boxed types
   if (type === 'int' || type === 'Integer') return String(Math.trunc(Number(value)));
-  if (type === 'long' || type === 'Long') return `${Math.trunc(Number(value))}L`;
+  if (type === 'long' || type === 'Long') return typeof value === 'string' && /^-?\d+$/.test(value) ? `${value}L` : `${Math.trunc(Number(value))}L`;
   if (type === 'double' || type === 'Double') return formatDouble(value);
   if (type === 'float' || type === 'Float') return `${Number(value)}f`;
   if (type === 'boolean' || type === 'Boolean') return value ? 'true' : 'false';
