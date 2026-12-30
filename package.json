@@ -7,5 +7,8 @@
   ],
   "scripts": {
     "dev": "pnpm --filter @codexa/desktop dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
   }
 }
