@@ -84,7 +84,7 @@ cd ../..
 pnpm dev
 ```
 
-If `better-sqlite3` fails with a Node module version error, rebuild it for Electron with `@electron/rebuild`.
+The @electron/rebuild step is required: it builds better-sqlite3 for Electron's Node version. Without it the app fails on start.
 
 ### Try it
 
