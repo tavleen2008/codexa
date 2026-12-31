@@ -69,3 +69,9 @@ test('void method is judged on its first argument; public is optional', async ()
     'void rotate(int[] nums, int k) {}');
   assert.deepEqual(p.examples[0].structuredExpected, [3, 1, 2]);
 });
+
+test('two-column sample table is split into input and output', async () => {
+  const p = await parseProblem('Tree\nSample 1:\nInput\nOutput\n1 2 -1 -1 -1\n2 1\nExplanation:\nok', '', undefined, '', 'competitive');
+  assert.equal(p.examples[0].input, '1 2 -1 -1 -1');
+  assert.equal(p.examples[0].expectedOutput, '2 1');
+});

@@ -15,7 +15,7 @@ import { parseProblem } from '../parser/index';
 function getProblemPasteText(event: React.ClipboardEvent<HTMLTextAreaElement>): string {
   const plainText = event.clipboardData.getData('text/plain');
   const html = event.clipboardData.getData('text/html');
-  if (!html || !/<sup\b/i.test(html)) return plainText;
+  if (!html || !/<sup\b|<math\b|katex/i.test(html)) return plainText;
 
   // DOMParser gives an inert document (no scripts or image loads). innerText
   // needs layout, which it lacks, so line breaks are rebuilt by hand.
@@ -34,9 +34,20 @@ function htmlToText(node: Node, inPre = false): string {
   const tag = node.nodeName;
   if (tag === 'BR') return '\n';
   if (tag === 'SCRIPT' || tag === 'STYLE') return '';
+  // Keep only the MathML copy of a formula: it preserves exponents.
+  if ((node as Element).classList?.contains('katex-html') || tag.toLowerCase() === 'annotation') return '';
+  if (tag.toLowerCase() === 'math') return mathText(node);
   const text = Array.from(node.childNodes, (child) => htmlToText(child, inPre || tag === 'PRE')).join('');
   if (tag === 'SUP') return `^${text}`;
   return BLOCK_TAGS.test(tag) ? `\n${text}\n` : text;
+}
+
+function mathText(node: Node): string {
+  if (node.nodeType === 3) return (node.textContent ?? '').trim();
+  const tag = node.nodeName.toLowerCase();
+  if (tag === 'annotation') return '';
+  const parts = Array.from(node.childNodes, mathText).filter(Boolean);
+  return tag === 'msup' ? parts.join('^') : parts.join('');
 }
 
 export function StartSessionPage() {

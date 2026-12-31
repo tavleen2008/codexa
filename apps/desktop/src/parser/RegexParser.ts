@@ -203,8 +203,15 @@ export function extractExamples(text: string): Array<{ input: string; output: st
     const afterOutputIdx = outputIdx + 1;
     const afterOutputTok = tokens[afterOutputIdx]; // always valid (sentinel exists)
 
-    const inputValue  = getValue(tok,       outputTok.headingStart);
-    const outputValue = getValue(outputTok, afterOutputTok.headingStart);
+    let inputValue  = getValue(tok,       outputTok.headingStart);
+    let outputValue = getValue(outputTok, afterOutputTok.headingStart);
+
+    // Two-column sample tables paste as "Input / Output / <in> / <out>". Split only
+    // when it is unambiguous: exactly two lines. Longer blocks are left alone.
+    if (!inputValue) {
+      const lines = outputValue.split('\n').filter((l) => l.trim());
+      if (lines.length === 2) [inputValue, outputValue] = lines.map((l) => l.trim());
+    }
 
     let explanation = '';
     let advance = afterOutputIdx; // index of the next token to start from
