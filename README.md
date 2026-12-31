@@ -1,4 +1,4 @@
-# Codexa
+﻿# Codexa
 
 An offline-first desktop workspace for practising coding interview problems. Paste a problem, solve it in Java, run it against test cases on your own machine, and submit on the original platform later.
 
@@ -148,4 +148,4 @@ apps/desktop/
 
 ## License
 
-Not decided yet.
+MIT. See [LICENSE](LICENSE).
