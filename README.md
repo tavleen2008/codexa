@@ -78,6 +78,9 @@ Electron, React, TypeScript, Vite, Tailwind CSS, Monaco, SQLite (better-sqlite3)
 git clone https://github.com/tavleen2008/codexa.git
 cd codexa
 pnpm install
+cd apps/desktop
+npx @electron/rebuild -f -w better-sqlite3
+cd ../..
 pnpm dev
 ```
 
