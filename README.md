@@ -5,6 +5,8 @@ An offline-first desktop workspace for practising coding interview problems. Pas
 [![CI](https://github.com/tavleen2008/codexa/actions/workflows/ci.yml/badge.svg)](https://github.com/tavleen2008/codexa/actions/workflows/ci.yml)
 
 > **Status:** early version (v0.1.0). Java only.
+<img width="1426" height="893" alt="image" src="https://github.com/user-attachments/assets/cf1947e5-24b6-4d0f-9e30-3433574f4a5e" />
+
 
 ## Features
 
