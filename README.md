@@ -2,25 +2,25 @@
 
 An offline-first desktop workspace for practising coding interview problems. Paste a problem, solve it in Java, run it against test cases on your own machine, and submit on the original platform later.
 
-> **Status:** early development (v0.1.0). Parsing has known bugs and there are no automated tests yet.
+[![CI](https://github.com/tavleen2008/codexa/actions/workflows/ci.yml/badge.svg)](https://github.com/tavleen2008/codexa/actions/workflows/ci.yml)
+
+> **Status:** early version (v0.1.0). Java only.
 
 ## Features
 
-- **Problem import:** paste a problem statement; title, difficulty, constraints, examples and method signature are extracted
-- **Two run modes:** method-based (LeetCode style, with a generated Java driver) and stdin/stdout
-- **Local Java judge:** run one test case or all of them, with a 5-second time limit
-- **Editor:** Monaco editor with auto-save
-- **Library:** saved problems and favorites, stored in SQLite
-- **Notes** for each session
-- **AI review:** feedback on your code from a local LLM server
-- Copy your solution and open the original problem link
+- **Problem import:** paste a statement; title, difficulty, constraints and examples are extracted without AI in most cases
+- **Function mode** (LeetCode/GFG style): paste the Java starter code and Codexa generates the driver
+- **Stdin mode** (Codeforces/AtCoder style): write a full program such as `public class Main`
+- **Local Java judge:** arrays, lists, strings, trees, linked lists, `ListNode[]`, `void` methods and LCA-style `root, p, q`; 5-second time limit
+- **Library:** saved problems, favorites and notes in SQLite, with a Monaco editor and auto-save
+- **Optional local AI:** short code review and revision notes from your own model
 
 ## How it works
 
-1. The pasted text is cleaned and parsed with regular expressions and, when available, a local LLM.
-2. For method-based problems, Codexa generates a `Runner.java` that calls your `Solution` class.
+1. The pasted text is parsed with regular expressions. The method signature comes from the starter code. A local LLM is only a fallback for examples that cannot be converted.
+2. In Function mode, Codexa generates a `Runner.java` that builds the arguments and calls your `Solution`.
 3. `javac` and `java` run in a temporary folder.
-4. The output is compared with the expected value according to its type.
+4. The result is printed as JSON and compared with the expected value by type. Your own debug prints are kept separate.
 
 ## System architecture
 
@@ -68,10 +68,9 @@ Electron, React, TypeScript, Vite, Tailwind CSS, Monaco, SQLite (better-sqlite3)
 
 ### Requirements
 
-- Node.js
+- Node.js 22
 - pnpm 9
-- A JDK, with `java` and `javac` on your `PATH`
-- Optional: a local OpenAI-compatible LLM server, such as `llama-server`
+- JDK 21 (the version used in CI), with `java` and `javac` on your `PATH`
 
 ### Run in development
 
@@ -84,9 +83,32 @@ pnpm dev
 
 If `better-sqlite3` fails with a Node module version error, rebuild it for Electron with `@electron/rebuild`.
 
+### Try it
+
+1. Start a new session, keep **Function** mode selected and paste:
+
+   ```text
+   Valid Parentheses
+   Example 1:
+   Input: s = "()[]{}"
+   Output: true
+   ```
+
+2. In **Starter Code**, paste `public boolean isValid(String s) {}`.
+3. Write a solution and press **Run**.
+
 ### AI setup (optional)
 
-Codexa sends requests to `http://127.0.0.1:8080/v1/chat/completions` using the model name `qwen`. Start a compatible server there to use AI parsing and review. No cloud API key is needed.
+AI is off by default. Start an OpenAI-compatible server (llama-server, Ollama or LM Studio), then open **Preferences → AI Features**, enable it and press **Test Connection**. No cloud API key is needed. On a CPU-only laptop a review can take a minute or more.
+
+### Tests
+
+```bash
+cd apps/desktop
+npm test
+```
+
+The tests cover parsing, judge output and the AI client; some compile and run real Java. GitHub Actions runs tests, type checks and the renderer build on every push.
 
 ## Keyboard shortcuts
 
@@ -113,15 +135,15 @@ apps/desktop/
 
 - Only Java is supported.
 - Code runs directly on your machine without a sandbox or memory limit. Run only code you trust.
-- The Preferences screen (Java path, API key) is not connected yet.
-- Some pasted text, especially with `<`, `>` or `{}`, can be damaged during cleanup.
+- Custom node types (Clone Graph, random pointer lists) are not supported.
+- For in-place problems that return a count, only the returned value is checked, not the array.
+- Very large `long` values inside arrays can lose precision.
+- Sample tables with multi-line input and output may need manual editing.
 
 ## Planned
 
-- Parser fixes and judge tests
 - Output and memory limits
 - Packaged releases
-- Browser extension for one-click import
 - More languages
 
 ## License
